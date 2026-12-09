@@ -2877,7 +2877,10 @@ class App:
         pf = tk.Frame(frm, bg=BOJE["bg"])
         pf.grid(row=0, column=1, sticky="w")
         ttk.Combobox(pf, textvariable=pr, values=printers, state="readonly", width=38).pack(side="left")
-        ttk.Button(pf, text="Svojstva...", command=lambda: self._printer_props(pr.get(), d)).pack(side="left", padx=6)
+        ttk.Button(pf, text="Svojstva...", command=lambda: props()).pack(side="left", padx=6)
+        mem_info = tk.Label(frm, text="", bg=BOJE["bg"], fg=BOJE["muted"], font=("Segoe UI", 9))
+        mem_info.grid(row=9, column=1, sticky="w")
+        pc0 = self._pcfg(pr.get())
 
         lab("Stranice:", 1)
         rng = tk.StringVar(value="sve")
@@ -2897,7 +2900,7 @@ class App:
         ttk.Spinbox(frm, from_=1, to=99, textvariable=copies, width=5).grid(row=2, column=1, sticky="w")
 
         lab("Veličina:", 3)
-        fit = tk.StringVar(value=self.cfg.get("ispis_velicina", "prilagodi"))
+        fit = tk.StringVar(value=pc0.get("velicina", self.cfg.get("ispis_velicina", "prilagodi")))
         ff = tk.Frame(frm, bg=BOJE["bg"])
         ff.grid(row=3, column=1, sticky="w")
         for val, txt in (("prilagodi", "Prilagodi papiru"), ("stvarna", "Stvarna veličina")):
@@ -2908,7 +2911,7 @@ class App:
         lab("Obostrano:", 4)
         DUPLEX = ["Ne (jednostrano)", "Da — okreni po dužoj strani (obično)",
                   "Da — okreni po kraćoj strani (bilježnica)", "Ručno — pisač ne zna sam okretati"]
-        dup = tk.StringVar(value=DUPLEX[min(3, max(0, int(self.cfg.get("ispis_obostrano", 0))))])
+        dup = tk.StringVar(value=DUPLEX[min(3, max(0, int(pc0.get("obostrano", self.cfg.get("ispis_obostrano", 0)))))])
         df = tk.Frame(frm, bg=BOJE["bg"])
         df.grid(row=4, column=1, sticky="w")
         ttk.Combobox(df, textvariable=dup, values=DUPLEX, state="readonly", width=38).pack(side="left")
@@ -2925,11 +2928,38 @@ class App:
                     dup.set(DUPLEX[3])
             else:
                 dup_info.configure(text="")
-        pr.trace_add("write", check_duplex)
-        check_duplex()
+        annots = tk.BooleanVar(value=bool(pc0.get("biljeske", True)))
+        gray = tk.BooleanVar(value=bool(pc0.get("sivo", self.cfg.get("ispis_sivo", False))))
 
-        annots = tk.BooleanVar(value=True)
-        gray = tk.BooleanVar(value=bool(self.cfg.get("ispis_sivo", False)))
+        def load_printer(*_):
+            """Promjena pisača -> vrati postavke koje su zadnji put korištene s tim pisačem."""
+            pc = self._pcfg(pr.get())
+            if pc:
+                fit.set(pc.get("velicina", fit.get()))
+                dup.set(DUPLEX[min(3, max(0, int(pc.get("obostrano", 0))))])
+                gray.set(bool(pc.get("sivo", False)))
+                annots.set(bool(pc.get("biljeske", True)))
+                mem_info.configure(text="✔ Vraćene zadnje postavke za ovaj pisač" +
+                                        (" (i Svojstva)" if pc.get("dm") else ""))
+            else:
+                mem_info.configure(text="")
+            check_duplex()
+
+        def props():
+            dm = self._printer_props(pr.get(), d)
+            if dm is None:
+                return
+            # ono što je odabrano u prozoru pisača prenesi i u ovaj prozor
+            dv = getattr(dm, "Duplex", 0)
+            if dv in (1, 2, 3) and DUPLEX.index(dup.get()) != 3:
+                dup.set(DUPLEX[{1: 0, 2: 1, 3: 2}[dv]])
+            if getattr(dm, "Color", 0) == 1:
+                gray.set(True)
+            elif getattr(dm, "Color", 0) == 2:
+                gray.set(False)
+            mem_info.configure(text="✔ Svojstva pisača zapamćena")
+        pr.trace_add("write", load_printer)
+        load_printer()
         for r, (var, txt) in enumerate(((annots, "Ispiši bilješke, oznake i potpise"),
                                         (gray, "Crno-bijelo (štedi boju)")), start=6):
             tk.Checkbutton(frm, text=txt, variable=var, bg=BOJE["bg"], fg=BOJE["fg"], selectcolor=BOJE["panel2"],
@@ -2951,11 +2981,13 @@ class App:
             except Exception:
                 messagebox.showerror(APP, "Neispravan raspon stranica ili broj kopija.", parent=d)
                 return
+            mode = DUPLEX.index(dup.get())
             self.cfg["pisac"] = pr.get()
             self.cfg["ispis_velicina"] = fit.get()
             self.cfg["ispis_sivo"] = gray.get()
-            mode = DUPLEX.index(dup.get())
             self.cfg["ispis_obostrano"] = mode
+            pc = self.cfg.setdefault("pisaci", {}).setdefault(pr.get(), {})
+            pc.update(velicina=fit.get(), sivo=gray.get(), obostrano=mode, biljeske=annots.get())
             save_cfg(self.cfg)
             for w in (ok_btn, cancel_btn):
                 w.configure(state="disabled")
@@ -3008,24 +3040,61 @@ class App:
         d.grab_set()
         ok_btn.focus_set()
 
+    # polja DEVMODE-a koja se pamte po pisaču (zastavica u dm.Fields)
+    DM_POLJA = (("Orientation", 0x1), ("PaperSize", 0x2), ("DefaultSource", 0x200), ("PrintQuality", 0x400),
+                ("Color", 0x800), ("Duplex", 0x1000), ("Collate", 0x8000), ("MediaType", 0x2000000))
+
+    def _pcfg(self, name):
+        return dict(self.cfg.get("pisaci", {}).get(name, {}))
+
+    def _default_devmode(self, name):
+        """Zadane postavke pisača + ono što je korisnik zadnji put odabrao u Svojstvima."""
+        import win32print
+        h = win32print.OpenPrinter(name)
+        try:
+            dm = win32print.GetPrinter(h, 2)["pDevMode"]
+        finally:
+            win32print.ClosePrinter(h)
+        saved = self._pcfg(name).get("dm") or {}
+        for key, flag in self.DM_POLJA:
+            if key in saved:
+                try:
+                    setattr(dm, key, int(saved[key]))
+                    dm.Fields = dm.Fields | flag
+                except Exception:
+                    pass
+        return dm
+
     def _printer_props(self, name, parent):
-        """Otvori prozor postavki pisača (obostrano, papir, kvaliteta...)."""
+        """Otvori prozor postavki pisača (obostrano, papir, ladica, kvaliteta...). Vraća devmode ili None."""
         import win32print
         import win32con
         try:
+            dm = self._devmodes.get(name) or self._default_devmode(name)
             h = win32print.OpenPrinter(name)
             try:
-                dm = self._devmodes.get(name) or win32print.GetPrinter(h, 2)["pDevMode"]
                 hwnd = int(parent.wm_frame(), 16)
                 r = win32print.DocumentProperties(hwnd, h, name, dm, dm,
                                                   win32con.DM_IN_PROMPT | win32con.DM_IN_BUFFER |
                                                   win32con.DM_OUT_BUFFER)
-                if r == 1:  # IDOK
-                    self._devmodes[name] = dm
             finally:
                 win32print.ClosePrinter(h)
+            if r != 1:  # IDOK
+                return None
+            self._devmodes[name] = dm
+            keep = {}
+            for key, flag in self.DM_POLJA:
+                if dm.Fields & flag:
+                    try:
+                        keep[key] = int(getattr(dm, key))
+                    except Exception:
+                        pass
+            self.cfg.setdefault("pisaci", {}).setdefault(name, {})["dm"] = keep
+            save_cfg(self.cfg)
+            return dm
         except Exception as ex:
             messagebox.showerror(APP, f"Ne mogu otvoriti svojstva pisača:\n{ex}", parent=parent)
+            return None
 
     def _printer_has_duplex(self, name):
         """True / False / None (ne zna se)."""
@@ -3048,11 +3117,7 @@ class App:
         from PIL import Image, ImageWin
         dm = self._devmodes.get(name)
         if dm is None:
-            h = win32print.OpenPrinter(name)
-            try:
-                dm = win32print.GetPrinter(h, 2)["pDevMode"]
-            finally:
-                win32print.ClosePrinter(h)
+            dm = self._default_devmode(name)
         if duplex:
             try:
                 dm.Duplex = duplex          # 1 = jednostrano, 2 = duža strana, 3 = kraća strana
