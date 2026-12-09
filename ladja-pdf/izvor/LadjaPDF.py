@@ -1163,6 +1163,9 @@ class App:
         s.configure("TEntry", fieldbackground=B["panel2"], foreground=B["fg"], insertcolor=B["fg"])
         s.configure("TCombobox", fieldbackground=B["panel2"], foreground=B["fg"], background=B["panel"],
                     arrowcolor=B["fg"])
+        s.map("TCombobox", fieldbackground=[("readonly", B["panel2"])], foreground=[("readonly", B["fg"])],
+              selectbackground=[("readonly", B["panel2"])], selectforeground=[("readonly", B["fg"])],
+              background=[("readonly", B["panel"])])
         s.configure("Treeview", background=B["panel"], fieldbackground=B["panel"], foreground=B["fg"], borderwidth=0)
         s.map("Treeview", background=[("selected", B["sel"])])
         s.configure("TScrollbar", background=B["panel2"], troughcolor=B["bg"], arrowcolor=B["muted"], borderwidth=0)
@@ -2620,16 +2623,39 @@ class App:
                            selectcolor=BOJE["panel2"], activebackground=BOJE["bg"],
                            activeforeground=BOJE["fg"]).pack(side="left")
 
+        lab("Obostrano:", 4)
+        DUPLEX = ["Ne (jednostrano)", "Da — okreni po dužoj strani (obično)",
+                  "Da — okreni po kraćoj strani (bilježnica)", "Ručno — pisač ne zna sam okretati"]
+        dup = tk.StringVar(value=DUPLEX[min(3, max(0, int(self.cfg.get("ispis_obostrano", 0))))])
+        df = tk.Frame(frm, bg=BOJE["bg"])
+        df.grid(row=4, column=1, sticky="w")
+        ttk.Combobox(df, textvariable=dup, values=DUPLEX, state="readonly", width=38).pack(side="left")
+        dup_info = tk.Label(frm, text="", bg=BOJE["bg"], fg=BOJE["muted"], font=("Segoe UI", 9))
+        dup_info.grid(row=5, column=1, sticky="w")
+
+        def check_duplex(*_):
+            ok = self._printer_has_duplex(pr.get())
+            if ok is True:
+                dup_info.configure(text="✔ Ovaj pisač sam ispisuje obostrano.")
+            elif ok is False:
+                dup_info.configure(text="Ovaj pisač ne zna sam obostrano. Odaberi \"Ručno\".")
+                if DUPLEX.index(dup.get()) in (1, 2):
+                    dup.set(DUPLEX[3])
+            else:
+                dup_info.configure(text="")
+        pr.trace_add("write", check_duplex)
+        check_duplex()
+
         annots = tk.BooleanVar(value=True)
         gray = tk.BooleanVar(value=bool(self.cfg.get("ispis_sivo", False)))
         for r, (var, txt) in enumerate(((annots, "Ispiši bilješke, oznake i potpise"),
-                                        (gray, "Crno-bijelo (štedi boju)")), start=4):
+                                        (gray, "Crno-bijelo (štedi boju)")), start=6):
             tk.Checkbutton(frm, text=txt, variable=var, bg=BOJE["bg"], fg=BOJE["fg"], selectcolor=BOJE["panel2"],
                            activebackground=BOJE["bg"], activeforeground=BOJE["fg"]).grid(
                 row=r, column=1, sticky="w")
 
         info = tk.Label(frm, text="", bg=BOJE["bg"], fg=BOJE["muted"])
-        info.grid(row=6, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        info.grid(row=8, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         def go(_=None):
             try:
@@ -2646,12 +2672,31 @@ class App:
             self.cfg["pisac"] = pr.get()
             self.cfg["ispis_velicina"] = fit.get()
             self.cfg["ispis_sivo"] = gray.get()
+            mode = DUPLEX.index(dup.get())
+            self.cfg["ispis_obostrano"] = mode
             save_cfg(self.cfg)
             for w in (ok_btn, cancel_btn):
                 w.configure(state="disabled")
+            prog = lambda txt: (info.configure(text=txt), d.update())  # noqa: E731
+            args = (fit.get() == "prilagodi", annots.get(), gray.get(), prog)
             try:
-                self._print_pages(t, pr.get(), pages, k, fit.get() == "prilagodi", annots.get(), gray.get(),
-                                  lambda txt: (info.configure(text=txt), d.update()))
+                if mode == 3 and len(pages) > 1:
+                    odd, even = pages[0::2], pages[1::2]
+                    for _ in range(k):
+                        self._print_pages(t, pr.get(), odd, 1, *args, duplex=1)
+                        if not messagebox.askokcancel(
+                                APP, f"Prva strana je ispisana ({len(odd)} list(a)).\n\n"
+                                     "1. Uzmi ispisane papire iz pisača (ne mijenjaj im redoslijed).\n"
+                                     "2. Okreni ih i vrati u ladicu tako da se ispisuje na praznu stranu, "
+                                     "a vrh stranice ide prvi u pisač.\n"
+                                     "3. Klikni U redu za ispis druge strane.\n\n"
+                                     "Savjet: probaj prvo s 2 lista da vidiš kako tvoj pisač uvlači papir.",
+                                parent=d):
+                            break
+                        self._print_pages(t, pr.get(), even, 1, *args, duplex=1)
+                else:
+                    self._print_pages(t, pr.get(), pages, k, *args,
+                                      duplex={0: 1, 1: 2, 2: 3}.get(mode, 1))
             except Exception as ex:
                 messagebox.showerror(APP, f"Ispis nije uspio:\n{ex}", parent=d)
                 for w in (ok_btn, cancel_btn):
@@ -2691,7 +2736,20 @@ class App:
         except Exception as ex:
             messagebox.showerror(APP, f"Ne mogu otvoriti svojstva pisača:\n{ex}", parent=parent)
 
-    def _print_pages(self, t, name, pages, copies, fit, annots, gray, progress):
+    def _printer_has_duplex(self, name):
+        """True / False / None (ne zna se)."""
+        try:
+            import win32print
+            h = win32print.OpenPrinter(name)
+            try:
+                port = win32print.GetPrinter(h, 2)["pPortName"]
+            finally:
+                win32print.ClosePrinter(h)
+            return win32print.DeviceCapabilities(name, port, 7) == 1   # 7 = DC_DUPLEX
+        except Exception:
+            return None
+
+    def _print_pages(self, t, name, pages, copies, fit, annots, gray, progress, duplex=None):
         import win32print
         import win32ui
         import win32gui
@@ -2704,6 +2762,12 @@ class App:
                 dm = win32print.GetPrinter(h, 2)["pDevMode"]
             finally:
                 win32print.ClosePrinter(h)
+        if duplex:
+            try:
+                dm.Duplex = duplex          # 1 = jednostrano, 2 = duža strana, 3 = kraća strana
+                dm.Fields = dm.Fields | 0x1000   # DM_DUPLEX
+            except Exception:
+                pass
         hdc = win32gui.CreateDC("WINSPOOL", name, dm)
         dc = win32ui.CreateDCFromHandle(hdc)
         try:
@@ -2716,34 +2780,42 @@ class App:
             rdpi = max(150, min(300, dpix))                 # rezolucija iscrtavanja
             title = os.path.basename(t.path) if t.path else "Lađa PDF"
             dc.StartDoc(title)
-            total = len(pages) * copies
             done = 0
+            seq = []
             for _ in range(copies):
-                for pno in pages:
-                    done += 1
-                    progress(f"Ispisujem {done}/{total}...")
-                    page = t.doc[pno]
-                    r = page.rect
-                    rotate = (r.width > r.height) != (pw > ph)
-                    pix = page.get_pixmap(dpi=rdpi, annots=annots, alpha=False,
-                                          colorspace=fitz.csGRAY if gray else fitz.csRGB)
-                    img = Image.frombytes("L" if gray else "RGB", (pix.width, pix.height), pix.samples)
-                    pg_w_in, pg_h_in = r.width / 72, r.height / 72
-                    if rotate:
-                        img = img.rotate(90, expand=True)
-                        pg_w_in, pg_h_in = pg_h_in, pg_w_in
-                    if fit:
-                        sc = min(pw / (pg_w_in * dpix), ph / (pg_h_in * dpiy))
-                        w, h = int(pg_w_in * dpix * sc), int(pg_h_in * dpiy * sc)
-                        x0, y0 = (pw - w) // 2, (ph - h) // 2
-                    else:
-                        w, h = int(pg_w_in * dpix), int(pg_h_in * dpiy)
-                        # stvarna veličina: poravnaj s rubom papira, ne s rubom ispisivog područja
-                        x0 = (pw + 2 * offx - w) // 2 - offx
-                        y0 = (ph + 2 * offy - h) // 2 - offy
+                seq += pages
+                if duplex in (2, 3) and copies > 1 and len(pages) % 2:
+                    seq.append(None)     # prazna stranica da iduća kopija krene na novom listu
+            total = len(seq)
+            for pno in seq:
+                if pno is None:
                     dc.StartPage()
-                    ImageWin.Dib(img).draw(dc.GetHandleOutput(), (x0, y0, x0 + w, y0 + h))
                     dc.EndPage()
+                    continue
+                done += 1
+                progress(f"Ispisujem {done}/{total}...")
+                page = t.doc[pno]
+                r = page.rect
+                rotate = (r.width > r.height) != (pw > ph)
+                pix = page.get_pixmap(dpi=rdpi, annots=annots, alpha=False,
+                                      colorspace=fitz.csGRAY if gray else fitz.csRGB)
+                img = Image.frombytes("L" if gray else "RGB", (pix.width, pix.height), pix.samples)
+                pg_w_in, pg_h_in = r.width / 72, r.height / 72
+                if rotate:
+                    img = img.rotate(90, expand=True)
+                    pg_w_in, pg_h_in = pg_h_in, pg_w_in
+                if fit:
+                    sc = min(pw / (pg_w_in * dpix), ph / (pg_h_in * dpiy))
+                    w, h = int(pg_w_in * dpix * sc), int(pg_h_in * dpiy * sc)
+                    x0, y0 = (pw - w) // 2, (ph - h) // 2
+                else:
+                    w, h = int(pg_w_in * dpix), int(pg_h_in * dpiy)
+                    # stvarna veličina: poravnaj s rubom papira, ne s rubom ispisivog područja
+                    x0 = (pw + 2 * offx - w) // 2 - offx
+                    y0 = (ph + 2 * offy - h) // 2 - offy
+                dc.StartPage()
+                ImageWin.Dib(img).draw(dc.GetHandleOutput(), (x0, y0, x0 + w, y0 + h))
+                dc.EndPage()
             dc.EndDoc()
         except Exception:
             try:
