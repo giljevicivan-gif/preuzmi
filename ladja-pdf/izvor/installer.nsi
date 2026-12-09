@@ -67,6 +67,10 @@ Section "Instaliraj"
   WriteRegStr HKCU "Software\Classes\Applications\LadjaPDF.exe\SupportedTypes" ".pdf" ""
   WriteRegStr HKCU "Software\Classes\Applications\LadjaPDF.exe\shell\open\command" "" '"$INSTDIR\LadjaPDF.exe" "%1"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+
+  ; tiha instalacija = automatska nadogradnja iz programa -> ponovno pokreni program
+  IfSilent 0 +2
+    Exec '"$INSTDIR\LadjaPDF.exe"'
 SectionEnd
 
 Section "Uninstall"

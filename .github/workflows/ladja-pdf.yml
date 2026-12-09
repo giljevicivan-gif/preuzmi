@@ -77,11 +77,13 @@ jobs:
           7z a -tzip -mx=7 ../../LadjaPDF.zip LadjaPDF | Out-Null
           Pop-Location
           $h = (Get-FileHash ladja-pdf/LadjaPDF.zip -Algorithm SHA256).Hash.ToLower()
+          $hs = (Get-FileHash ladja-pdf/LadjaPDF_Setup.exe -Algorithm SHA256).Hash.ToLower()
           $j = [ordered]@{
             verzija    = $env:VERZIJA
             zip        = 'https://raw.githubusercontent.com/giljevicivan-gif/preuzmi/main/ladja-pdf/LadjaPDF.zip'
             zip_sha256 = $h
             setup      = 'https://raw.githubusercontent.com/giljevicivan-gif/preuzmi/main/ladja-pdf/LadjaPDF_Setup.exe'
+            setup_sha256 = $hs
           } | ConvertTo-Json -Compress
           [IO.File]::WriteAllText((Join-Path $PWD 'ladja-pdf/verzija.json'), $j, (New-Object Text.UTF8Encoding $false))
           Get-Content ladja-pdf/verzija.json

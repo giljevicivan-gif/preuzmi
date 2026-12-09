@@ -105,6 +105,33 @@ def parse_range(txt, n):
     return out
 
 
+_FONT_CACHE = {}
+
+
+def unicode_font(bold=False):
+    """Putanja do TTF fonta s č ć ž š đ (Arial na Windowsima, DejaVu na Linuxu) ili None."""
+    if bold in _FONT_CACHE:
+        return _FONT_CACHE[bold]
+    windir = os.environ.get("WINDIR", r"C:\Windows")
+    cands = ([os.path.join(windir, "Fonts", f) for f in (("arialbd.ttf", "segoeuib.ttf", "calibrib.ttf") if bold
+                                                           else ("arial.ttf", "segoeui.ttf", "calibri.ttf"))] +
+             ["/usr/share/fonts/truetype/dejavu/" + ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"),
+              "/Library/Fonts/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"])
+    path = next((c for c in cands if os.path.isfile(c)), None)
+    _FONT_CACHE[bold] = path
+    return path
+
+
+def text_kw(bold=False):
+    """Argumenti za page.insert_text i funkcija za širinu teksta."""
+    path = unicode_font(bold)
+    if path:
+        f = fitz.Font(fontfile=path)
+        return {"fontname": "LadjaB" if bold else "LadjaR", "fontfile": path}, f.text_length
+    name = "hebo" if bold else "helv"
+    return {"fontname": name}, lambda txt, fontsize: fitz.get_text_length(txt, fontname=name, fontsize=fontsize)
+
+
 def hexcol(rgb):
     return "#%02x%02x%02x" % tuple(int(c * 255) for c in rgb)
 
@@ -150,6 +177,8 @@ class DocTab:
         self.undo = []             # [(pno, xref)]
         self.drag = None
         self.cur_page = 0
+        self.structural = False    # brisanje/umetanje/premještanje stranica -> potpuno spremanje
+        self.password = None
         self._render_job = None
         self.build()
 
@@ -270,6 +299,9 @@ class DocTab:
             anchor = (p, (top - y0) / h if h else 0)
         if self.fit:
             self.zoom = max(0.1, min(8.0, self.compute_fit()))
+        # najviše ~25 milijuna točaka po stranici (A4 do ~600%, velike nacrte manje)
+        biggest = max((p.rect.width * p.rect.height for p in self.doc), default=1)
+        self.zoom = min(self.zoom, max(0.1, (25e6 / biggest) ** 0.5))
         cw = max(c.winfo_width(), 200)
         y = GAP
         self.layout = []
@@ -337,7 +369,7 @@ class DocTab:
         if not self.layout:
             return
         c = self.canvas
-        need = set(self.visible_pages())
+        need = set(self.visible_pages(margin=0 if self.zoom > 3 else 1))
         for i in list(self.items):
             if i not in need:
                 c.delete(self.items.pop(i))
@@ -376,6 +408,13 @@ class DocTab:
         x0, y0, w, h = self.layout[pno]
         page = self.doc[pno]
         return fitz.Point((cx - x0) / self.zoom, (cy - y0) / self.zoom) * page.derotation_matrix
+
+    def disp_rect(self, pno, cx, cy, w, h):
+        """Pravokutnik w x h (u točkama, kako ga korisnik vidi) oko točke na platnu -> ne-rotirani PDF rect."""
+        x0, y0, _, _ = self.layout[pno]
+        dx, dy = (cx - x0) / self.zoom, (cy - y0) / self.zoom
+        r = fitz.Rect(dx - w / 2, dy - h / 2, dx + w / 2, dy + h / 2) * self.doc[pno].derotation_matrix
+        return r.normalize()
 
     def page_at(self, cx, cy, clamp=False):
         for i, (x0, y0, w, h) in enumerate(self.layout):
@@ -512,32 +551,78 @@ class DocTab:
               "Circle": "Krug", "Line": "Linija", "Stamp": "Pečat", "Squiggly": "Valovito",
               "Polygon": "Poligon", "PolyLine": "Linija", "FileAttachment": "Privitak"}
 
-    def refresh_annlist(self):
-        self.annlist.delete(0, "end")
+    MARKUP = ("Highlight", "Underline", "StrikeOut", "Squiggly")
+
+    def _page_ann_entries(self, p):
+        out, tp = [], None
+        for an in p.annots() or []:
+            t = an.type[1]
+            if t in ("Popup", "Link", "Widget"):
+                continue
+            txt = (an.info.get("content") or "").replace("\n", " ")
+            if not txt and t in self.MARKUP:
+                try:
+                    if tp is None:
+                        tp = p.get_textpage()
+                    txt = p.get_textbox(an.rect, textpage=tp).replace("\n", " ")
+                except Exception:
+                    txt = ""
+            out.append((f"Str. {p.number + 1} · {self.TIPOVI.get(t, t)}  {txt[:40]}", (p.number, an.xref)))
+        return out
+
+    def refresh_annlist(self, pno=None):
+        """pno=None: sve stranice (u malim koracima, bez zamrzavanja); inače samo ta stranica."""
+        if pno is not None and hasattr(self, "ann_cache"):
+            try:
+                self.ann_cache[pno] = self._page_ann_entries(self.doc[pno])
+            except Exception:
+                pass
+            self._fill_annlist()
+            return
+        self.ann_cache = {}
+        self._ann_gen = getattr(self, "_ann_gen", 0) + 1
+        gen, n = self._ann_gen, self.doc.page_count
+
+        def step(i):
+            if gen != self._ann_gen or self.doc.is_closed:
+                return
+            t0 = time.time()
+            try:
+                while i < n and time.time() - t0 < 0.04:
+                    self.ann_cache[i] = self._page_ann_entries(self.doc[i])
+                    i += 1
+            except Exception:
+                return
+            if i < n:
+                self.annlist.after(1, lambda: step(i))
+            else:
+                self._fill_annlist()
+        self._fill_annlist(loading=True)
+        step(0)
+
+    def _fill_annlist(self, loading=False):
+        try:
+            self.annlist.delete(0, "end")
+        except tk.TclError:
+            return
         self.ann_index = []
-        for p in self.doc:
-            for an in p.annots() or []:
-                t = an.type[1]
-                if t in ("Popup", "Link", "Widget"):
-                    continue
-                txt = (an.info.get("content") or "").replace("\n", " ")
-                if not txt and t in ("Highlight", "Underline", "StrikeOut", "Squiggly"):
-                    try:
-                        txt = p.get_textbox(an.rect).replace("\n", " ")
-                    except Exception:
-                        txt = ""
-                self.annlist.insert("end", f"Str. {p.number + 1} · {self.TIPOVI.get(t, t)}  {txt[:40]}")
-                self.ann_index.append((p.number, an.xref))
-        if not self.ann_index:
+        for pno in sorted(self.ann_cache):
+            for label, ref in self.ann_cache[pno]:
+                self.annlist.insert("end", label)
+                self.ann_index.append(ref)
+        if loading:
+            self.annlist.insert("end", "  (učitavam...)")
+        elif not self.ann_index:
             self.annlist.insert("end", "  (nema bilješki)")
 
     def ann_click(self, e=None):
         s = self.annlist.curselection()
         if s and s[0] < len(self.ann_index):
             pno, xref = self.ann_index[s[0]]
-            an = self.doc[pno].load_annot(xref)
+            page = self.doc[pno]          # stranica mora živjeti dok se koristi bilješka (inače pad programa)
+            an = page.load_annot(xref)
             if an:
-                self.goto(pno, an.rect)
+                self.goto(pno, fitz.Rect(an.rect))
 
     def ann_delete(self, e=None):
         s = self.annlist.curselection()
@@ -552,7 +637,7 @@ class DocTab:
     def after_edit(self, pno):
         self.set_modified()
         self.invalidate(pno)
-        self.refresh_annlist()
+        self.refresh_annlist(pno)
 
     # ----------------------------------------------------------- navigacija
     def goto(self, pno, rect=None):
@@ -744,7 +829,7 @@ class DocTab:
             annot.update()
         elif mode == "freetext":
             if rect.width < 15 or rect.height < 10:
-                rect = fitz.Rect(p2.x, p2.y, p2.x + 220, p2.y + 40)
+                rect = self.disp_rect(pno, cx + 110 * self.zoom, cy + 20 * self.zoom, 220, 40)
             txt = self.app.ask_multiline("Tekstni okvir", "Upiši tekst:")
             if not txt:
                 return
@@ -796,7 +881,7 @@ class DocTab:
             annot.update()
         elif mode == "stamp":
             text = self.app.stamp_text.get()
-            rect = fitz.Rect(p2.x - 90, p2.y - 22, p2.x + 90, p2.y + 22)
+            rect = self.disp_rect(pno, cx, cy, 180, 44)
             red = (0.8, 0.1, 0.1) if text in ("ODBIJENO", "HITNO", "POVJERLJIVO") else (0.1, 0.5, 0.15)
             annot = page.add_freetext_annot(rect, text, fontsize=20, fontname="hebo", text_color=red,
                                             align=fitz.TEXT_ALIGN_CENTER, rotate=page.rotation)
@@ -942,18 +1027,47 @@ class DocTab:
             self.after_edit(pno)
 
     # ----------------------------------------------------------- pretraga
-    def search(self, text, whole=False):
+    MAX_HITS = 5000
+
+    def search(self, text, progress, done):
+        """Traži po stranicama u malim koracima da program ne zamrzne. done(broj, skraćeno)."""
+        self._search_gen = getattr(self, "_search_gen", 0) + 1
+        gen, n = self._search_gen, self.doc.page_count
         self.hits, self.hit_idx = [], -1
-        if text:
-            for p in self.doc:
-                for r in p.search_for(text):
-                    self.hits.append((p.number, r))
-        if self.hits:
-            # prvi pogodak od trenutne stranice nadalje
-            self.hit_idx = next((k for k, (p, r) in enumerate(self.hits) if p >= self.cur_page), 0)
-            self.goto(self.hits[self.hit_idx][0], self.hits[self.hit_idx][1])
+        self.searching = bool(text)
         self.draw_overlays()
-        return len(self.hits)
+        if not text:
+            done(0, False)
+            return
+        start = self.cur_page
+        st = {"jumped": False}
+
+        def step(i):
+            if gen != self._search_gen or self.doc.is_closed:
+                return
+            t0 = time.time()
+            while i < n and time.time() - t0 < 0.05 and len(self.hits) < self.MAX_HITS:
+                for r in self.doc[i].search_for(text):
+                    self.hits.append((i, r))
+                i += 1
+            if not st["jumped"]:
+                k = next((k for k, (p, r) in enumerate(self.hits) if p >= start), None)
+                if k is not None:
+                    st["jumped"] = True
+                    self.hit_idx = k
+                    self.goto(*self.hits[k])
+            self.draw_overlays()
+            if i < n and len(self.hits) < self.MAX_HITS:
+                progress(i, n)
+                self.canvas.after(1, lambda: step(i))
+                return
+            self.searching = False
+            if self.hits and not st["jumped"]:
+                self.hit_idx = 0
+                self.goto(*self.hits[0])
+            self.draw_overlays()
+            done(len(self.hits), len(self.hits) >= self.MAX_HITS)
+        step(0)
 
     def next_hit(self, step=1):
         if not self.hits:
@@ -1000,6 +1114,7 @@ class App:
         for f in files:
             self.open_file(f)
         self.root.after(4000, self.check_updates)
+        self.root.after(15000, self._cleanup_old_updates)
 
     # ----------------------------------------------------------- nadogradnje
     @staticmethod
@@ -1047,30 +1162,60 @@ class App:
         if r:
             self._do_update(info)
 
+    @staticmethod
+    def _count_instances():
+        """Koliko je LadjaPDF.exe procesa pokrenuto (uključujući ovaj)."""
+        try:
+            out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq LadjaPDF.exe", "/FO", "CSV", "/NH"],
+                                 capture_output=True, text=True, creationflags=0x08000000, timeout=10).stdout
+            return max(1, sum(1 for line in out.splitlines() if line.lower().startswith('"ladjapdf.exe"')))
+        except Exception:
+            return 1
+
+    @staticmethod
+    def _cleanup_old_updates():
+        try:
+            base = tempfile.gettempdir()
+            for n in os.listdir(base):
+                p = os.path.join(base, n)
+                if n.startswith("ladja_nadogradnja_") and time.time() - os.path.getmtime(p) > 86400:
+                    shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
+        except Exception:
+            pass
+
     def _do_update(self, info):
-        url, sha = info.get("zip"), (info.get("zip_sha256") or "").lower()
-        if not url:
+        url = info.get("setup")
+        sha = (info.get("setup_sha256") or "").lower()
+        if not url or not sha:
+            messagebox.showinfo(APP, "Nova verzija još nije spremna za automatsku nadogradnju. Pokušaj malo kasnije.")
             return
+        # ostali prozori Lađa PDF-a drže datoteke programa zaključane
+        while self._count_instances() > 1:
+            if not messagebox.askretrycancel(
+                    APP, f"Otvoreno je još {self._count_instances() - 1} prozor(a) Lađa PDF-a.\n\n"
+                         f"Spremi i zatvori ih, pa klikni Ponovi."):
+                return
         w = tk.Toplevel(self.root)
         w.title("Nadogradnja")
         w.transient(self.root)
         w.resizable(False, False)
         w.configure(bg=BOJE["bg"])
+        w.protocol("WM_DELETE_WINDOW", lambda: None)     # ne smije se zatvoriti usred preuzimanja
         lbl = tk.Label(w, text="Preuzimam novu verziju...", bg=BOJE["bg"], fg=BOJE["fg"], font=("Segoe UI", 10))
         lbl.pack(padx=20, pady=(16, 6))
         pb = ttk.Progressbar(w, length=340, mode="determinate", maximum=100)
         pb.pack(padx=20, pady=(0, 16))
         w.grab_set()
         tmp = tempfile.mkdtemp(prefix="ladja_nadogradnja_")
-        st = {"err": None, "pct": 0}
+        setup = os.path.join(tmp, "LadjaPDF_Setup.exe")
+        st = {"err": None, "pct": 0, "done": False}
 
         def work():
             try:
                 import urllib.request
-                zpath = os.path.join(tmp, "LadjaPDF.zip")
                 h = hashlib.sha256()
                 req = urllib.request.Request(url, headers={"User-Agent": "LadjaPDF"})
-                with urllib.request.urlopen(req, timeout=60) as r, open(zpath, "wb") as f:
+                with urllib.request.urlopen(req, timeout=60) as r, open(setup, "wb") as f:
                     total = int(r.headers.get("Content-Length") or 0)
                     done = 0
                     while True:
@@ -1082,57 +1227,49 @@ class App:
                         done += len(chunk)
                         if total:
                             st["pct"] = done * 100 / total
-                if sha and h.hexdigest() != sha:
+                if h.hexdigest() != sha:
                     raise ValueError("Preuzeta datoteka je oštećena (sha256 se ne podudara). Pokušaj ponovno.")
-                with zipfile.ZipFile(zpath) as z:
-                    z.extractall(os.path.join(tmp, "novo"))
-                os.remove(zpath)
             except Exception as ex:
                 st["err"] = ex
             st["done"] = True
         threading.Thread(target=work, daemon=True).start()
 
         def poll():
-            pb["value"] = st["pct"]
-            if not st.get("done"):
-                w.after(150, poll)
+            try:
+                pb["value"] = st["pct"]
+            except tk.TclError:
+                pass
+            if not st["done"]:
+                self.root.after(150, poll)
                 return
-            w.destroy()
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
             if st["err"]:
                 shutil.rmtree(tmp, ignore_errors=True)
                 messagebox.showerror(APP, f"Nadogradnja nije uspjela:\n{st['err']}")
                 return
-            self._finish_update(tmp)
+            self._finish_update(setup, tmp)
         poll()
 
-    def _finish_update(self, tmp):
-        src = os.path.join(tmp, "novo", "LadjaPDF")
-        if not os.path.isfile(os.path.join(src, "LadjaPDF.exe")):
-            src = os.path.join(tmp, "novo")
-        dst = os.path.dirname(os.path.abspath(sys.executable))
+    def _finish_update(self, setup, tmp):
         # zatvori dokumente (pita za spremanje)
         for t in list(self.tabs):
             if not self.close_tab(t):
                 shutil.rmtree(tmp, ignore_errors=True)
                 return
-        bat = os.path.join(tempfile.gettempdir(), f"ladja_nadogradnja_{os.getpid()}.bat")
-        pid = os.getpid()
-        with open(bat, "w", encoding="utf-8") as f:
-            f.write("@echo off\r\nchcp 65001 >nul\r\n"
-                    ":cekaj\r\n"
-                    f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul\r\n'
-                    "if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto cekaj)\r\n"
-                    f'robocopy "{src}" "{dst}" /E /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul\r\n'
-                    f'start "" "{dst}\\LadjaPDF.exe"\r\n'
-                    f'rmdir /s /q "{tmp}"\r\n'
-                    '(goto) 2>nul & del "%~f0"\r\n')
+        dst = os.path.dirname(os.path.abspath(sys.executable))
+        self.cfg["geom"] = self.root.geometry()
+        self.cfg["boja"] = list(self.color)
+        self.cfg["olovka"] = list(self.pen_color)
+        save_cfg(self.cfg)
         try:
-            subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000200, close_fds=True)
+            # tiha instalacija u istu mapu; instalacija sama ponovno pokrene program (/D mora biti zadnji, bez navodnika)
+            subprocess.Popen(f'"{setup}" /S /D={dst}', close_fds=True)
         except Exception as ex:
             messagebox.showerror(APP, f"Ne mogu pokrenuti nadogradnju:\n{ex}")
             return
-        self.cfg["geom"] = self.root.geometry()
-        save_cfg(self.cfg)
         self.root.destroy()
 
     # ----------------------------------------------------------- stil
@@ -1399,23 +1536,58 @@ class App:
             self.wel.place(in_=self.nb, relx=0, rely=0, relwidth=1, relheight=1)
 
     # ----------------------------------------------------------- tipke
+    TEXT_WIDGETS = (tk.Entry, ttk.Entry, tk.Text, tk.Spinbox, ttk.Spinbox, ttk.Combobox)
+
     def bind_keys(self):
         r = self.root
-        K = [("<Control-o>", self.open_dialog), ("<Control-s>", self.save), ("<Control-S>", self.save_as),
-             ("<Control-p>", self.print_doc), ("<Control-w>", self.close_tab), ("<Control-q>", self.quit),
-             ("<Control-f>", lambda: (self.search_entry.focus_set(), self.search_entry.select_range(0, "end"))),
-             ("<Control-g>", self.goto_dialog), ("<Control-z>", self.undo), ("<Control-c>", self.copy_sel),
-             ("<Control-a>", self.select_all), ("<Control-d>", self.properties),
-             ("<Control-plus>", lambda: self.zoom_step(1.2)), ("<Control-equal>", lambda: self.zoom_step(1.2)),
-             ("<Control-minus>", lambda: self.zoom_step(1 / 1.2)), ("<Control-0>", lambda: self.zoom_to(1.0)),
-             ("<Control-1>", lambda: self.fit("width")), ("<Control-2>", lambda: self.fit("page")),
-             ("<Control-r>", lambda: self.rotate_page(90)), ("<Control-l>", lambda: self.rotate_page(-90)),
-             ("<Control-n>", lambda: (self.night.set(not self.night.get()), self.toggle_night())),
-             ("<F4>", self.toggle_side), ("<F5>", self.presentation), ("<F11>", self.fullscreen),
-             ("<Control-Tab>", lambda: self.cycle_tab(1)), ("<Control-Shift-Tab>", lambda: self.cycle_tab(-1)),
-             ("<F3>", lambda: self.hit_step(1)), ("<Shift-F3>", lambda: self.hit_step(-1))]
-        for k, fn in K:
-            r.bind_all(k, lambda e, f=fn: (f(), "break")[1])
+        # slovo: (radnja, radnja sa Shiftom, "smije li se izvesti dok se tipka u polju za tekst")
+        LETTERS = {
+            "o": (self.open_dialog, None, True),
+            "s": (self.save, self.save_as, True),
+            "p": (self.print_doc, None, True),
+            "w": (self.close_tab, None, True),
+            "q": (self.quit, None, True),
+            "f": (lambda: (self.search_entry.focus_set(), self.search_entry.select_range(0, "end")), None, True),
+            "g": (self.goto_dialog, None, True),
+            "d": (self.properties, None, True),
+            "z": (self.undo, None, False),
+            "c": (self.copy_sel, None, False),
+            "a": (self.select_all, None, False),
+            "r": (lambda: self.rotate_page(90), None, False),
+            "l": (lambda: self.rotate_page(-90), None, False),
+            "n": (lambda: (self.night.set(not self.night.get()), self.toggle_night()), None, False),
+        }
+
+        def letter_handler(e, spec):
+            fn, shift_fn, in_text = spec
+            if not self._shortcut_allowed(e, in_text):
+                return None
+            (shift_fn if (shift_fn and e.state & 0x0001) else fn)()
+            return "break"
+        for ch, spec in LETTERS.items():
+            # oba slova: radi i kad je uključen Caps Lock
+            for key in (f"<Control-Key-{ch}>", f"<Control-Key-{ch.upper()}>"):
+                r.bind_all(key, lambda e, sp=spec: letter_handler(e, sp))
+
+        OTHER = [("<Control-plus>", lambda: self.zoom_step(1.2), False),
+                 ("<Control-equal>", lambda: self.zoom_step(1.2), False),
+                 ("<Control-minus>", lambda: self.zoom_step(1 / 1.2), False),
+                 ("<Control-0>", lambda: self.zoom_to(1.0), False),
+                 ("<Control-1>", lambda: self.fit("width"), False), ("<Control-2>", lambda: self.fit("page"), False),
+                 ("<F4>", self.toggle_side, True), ("<F5>", self.presentation, True),
+                 ("<F11>", self.fullscreen, True),
+                 ("<Control-Tab>", lambda: self.cycle_tab(1), True),
+                 ("<Control-Shift-Tab>", lambda: self.cycle_tab(-1), True),
+                 ("<F3>", lambda: self.hit_step(1), True), ("<Shift-F3>", lambda: self.hit_step(-1), True)]
+
+        def other_handler(e, fn, in_text):
+            if not self._shortcut_allowed(e, in_text):
+                return None
+            fn()
+            return "break"
+        for k, fn, in_text in OTHER:
+            r.bind_all(k, lambda e, f=fn, it=in_text: other_handler(e, f, it))
+
         nav = [("<Next>", lambda t: t.canvas.yview_scroll(1, "pages")),
                ("<Prior>", lambda t: t.canvas.yview_scroll(-1, "pages")),
                ("<Down>", lambda t: t.canvas.yview_scroll(3, "units")),
@@ -1430,8 +1602,28 @@ class App:
         for k, v in tool_keys.items():
             r.bind(k, lambda e, v=v: self._nav(e, lambda t: (self.tool.set(v), self.tool_changed())))
 
+    def _shortcut_allowed(self, e, in_text):
+        """Prečaci glavnog prozora ne smiju raditi u dijalozima, a uređivački ni u poljima za tekst."""
+        w = e.widget
+        if isinstance(w, str):
+            return in_text
+        try:
+            if w.winfo_toplevel() is not self.root:
+                return False
+        except Exception:
+            return False
+        if isinstance(w, self.TEXT_WIDGETS) and not in_text:
+            return False
+        return True
+
     def _nav(self, e, fn):
-        if isinstance(e.widget, (tk.Entry, ttk.Entry, tk.Text, ttk.Spinbox, ttk.Combobox)):
+        w = e.widget
+        if isinstance(w, self.TEXT_WIDGETS + (tk.Listbox, ttk.Treeview)):
+            return
+        try:
+            if w.winfo_toplevel() is not self.root:
+                return
+        except Exception:
             return
         t = self.cur
         if t:
@@ -1559,6 +1751,7 @@ class App:
         except Exception as ex:
             messagebox.showerror(APP, f"Ne mogu otvoriti datoteku:\n{path}\n\n{ex}")
             return
+        pw = None
         if doc.needs_pass:
             for _ in range(3):
                 pw = simpledialog.askstring(APP, f"Dokument je zaštićen lozinkom.\n{os.path.basename(path)}\n\nLozinka:",
@@ -1586,7 +1779,8 @@ class App:
             except Exception as ex:
                 messagebox.showerror(APP, f"Pretvorba nije uspjela:\n{ex}")
                 return
-        self.add_tab(doc, real_path)
+        tab = self.add_tab(doc, real_path)
+        tab.password = pw if doc.is_pdf else None
         if real_path:
             self.add_recent(real_path)
             last = self.cfg.get("lastpage", {}).get(real_path)
@@ -1602,6 +1796,7 @@ class App:
         self.update_welcome()
         self.root.after(50, lambda: (t.relayout(keep=False), t.layout_thumbs()))
         self.update_tab_title(t)
+        return t
 
     def new_blank(self):
         doc = fitz.open()
@@ -1686,7 +1881,13 @@ class App:
             save_cfg(self.cfg)
         self.nb.forget(t.frame)
         self.tabs.remove(t)
+        work = t.doc.name if self._is_work_copy(t.doc.name) else None
         t.close()
+        if work:
+            try:
+                os.remove(work)
+            except OSError:
+                pass
         t.frame.destroy()
         self.update_welcome()
         self.on_tab_change()
@@ -1709,32 +1910,80 @@ class App:
             return False
         if not t.path:
             return self.save_as(t)
+        same_file = os.path.normcase(os.path.abspath(t.doc.name or "")) == os.path.normcase(t.path)
         try:
-            if t.doc.can_save_incrementally():
+            if same_file and not t.structural and t.doc.can_save_incrementally():
                 t.doc.saveIncr()
             else:
                 self._save_replace(t, t.path)
         except Exception as ex:
-            messagebox.showerror(APP, f"Spremanje nije uspjelo:\n{ex}\n\nPokušaj 'Spremi kao'.")
+            messagebox.showerror(APP, f"Spremanje nije uspjelo:\n{ex}\n\nTvoje izmjene NISU izgubljene, i dalje su "
+                                      f"otvorene u programu.\n\nZatvori ovu datoteku u drugim programima (pregled u "
+                                      f"Exploreru, Adobe, drugi prozor Lađa PDF-a) i pokušaj ponovno, ili koristi "
+                                      f"'Spremi kao' i spremi pod drugim imenom.")
             return False
         t.set_modified(False)
         self.status("Spremljeno: " + t.path)
         return True
 
-    def _save_replace(self, t, path, **kw):
-        fd, tmp = tempfile.mkstemp(suffix=".pdf", dir=os.path.dirname(path) or None)
-        os.close(fd)
-        t.doc.save(tmp, garbage=3, deflate=True, **kw)
-        page = t.cur_page
-        t.doc.close()
-        try:
-            os.replace(tmp, path)
-        finally:
-            t.doc = fitz.open(path)
-        t.path = path
+    @staticmethod
+    def _is_work_copy(name):
+        return bool(name) and os.path.basename(name).startswith("~ladja_")
+
+    def _reopen(self, t, path):
+        doc = fitz.open(path)
+        if doc.needs_pass and t.password:
+            doc.authenticate(t.password)
+        return doc
+
+    def _after_reload(self, t, page):
+        t.undo = []                       # brojevi objekata se nakon spremanja mijenjaju
+        t.hits, t.hit_idx, t.sel_lines = [], -1, []
+        t.cur_page = min(page, t.doc.page_count - 1)
         t.relayout(keep=False)
         t.layout_thumbs()
-        t.goto(page)
+        t.refresh_annlist()
+        t.goto(t.cur_page)
+
+    def _save_replace(self, t, path):
+        """Spremi u privremenu datoteku pa zamijeni original. Ako zamjena ne uspije, ništa se ne gubi."""
+        fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="~ladja_", dir=os.path.dirname(path) or None)
+        os.close(fd)
+        try:
+            t.doc.save(tmp, garbage=3, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+        except Exception:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        page = t.cur_page
+        old_name = t.doc.name
+        t.doc.close()
+        err = None
+        for _ in range(6):
+            try:
+                os.replace(tmp, path)
+                err = None
+                break
+            except OSError as ex:
+                err = ex
+                time.sleep(0.4)
+        if err is not None:
+            # original je zaključan: nastavi raditi s privremenom kopijom koja ima sve izmjene
+            t.doc = self._reopen(t, tmp)
+            t.structural = True           # iduće spremanje mora biti potpuno, u pravu datoteku
+            self._after_reload(t, page)
+            raise err
+        if self._is_work_copy(old_name) and os.path.normcase(old_name) != os.path.normcase(path):
+            try:
+                os.remove(old_name)
+            except OSError:
+                pass
+        t.doc = self._reopen(t, path)
+        t.path = path
+        t.structural = False
+        self._after_reload(t, page)
 
     def save_as(self, t=None):
         t = t or self.need()
@@ -1746,18 +1995,26 @@ class App:
                                             filetypes=[("PDF", "*.pdf")])
         if not path:
             return False
+        path = os.path.abspath(path)
         try:
-            if t.path and os.path.normcase(os.path.abspath(path)) == os.path.normcase(t.path):
+            if os.path.exists(path) and os.path.normcase(os.path.abspath(t.doc.name or "")) == os.path.normcase(path):
                 self._save_replace(t, path)
             else:
-                t.doc.save(path, garbage=3, deflate=True)
+                t.doc.save(path, garbage=3, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
                 page = t.cur_page
+                old_name = t.doc.name
                 t.doc.close()
-                t.doc = fitz.open(path)
+                if self._is_work_copy(old_name):
+                    try:
+                        os.remove(old_name)
+                    except OSError:
+                        pass
+                t.doc = self._reopen(t, path)
                 t.path = path
-                t.relayout(keep=False); t.layout_thumbs(); t.goto(page)
+                t.structural = False
+                self._after_reload(t, page)
         except Exception as ex:
-            messagebox.showerror(APP, f"Spremanje nije uspjelo:\n{ex}")
+            messagebox.showerror(APP, f"Spremanje nije uspjelo:\n{ex}\n\nIzmjene su i dalje otvorene u programu.")
             return False
         t.set_modified(False)
         self.add_recent(path)
@@ -1926,15 +2183,33 @@ class App:
         if not t:
             return
         q = self.search_var.get().strip()
-        if t.hits and getattr(t, "_last_q", None) == q:
-            self.hit_step(1)
+        if getattr(t, "_last_q", None) == q and (t.hits or getattr(t, "searching", False) or q == ""):
+            if t.hits:
+                self.hit_step(1)
+            return
+        if getattr(t, "_last_q", None) == q and getattr(t, "_last_n", None) == 0:
+            self.search_lbl.configure(text="Nema")
             return
         t._last_q = q
-        self.status("Tražim...")
-        self.root.update_idletasks()
-        n = t.search(q)
-        self.search_lbl.configure(text=f"{t.hit_idx + 1}/{n}" if n else ("0" if q else ""))
-        self.status(f"Pronađeno {n} pogodaka za '{q}'" if q else "Spreman")
+
+        def progress(i, n):
+            self.status(f"Tražim... stranica {i}/{n}")
+            if t.hits:
+                self.search_lbl.configure(text=f"{t.hit_idx + 1}/{len(t.hits)}…")
+
+        def done(n, capped):
+            t._last_n = n
+            if self.cur is not t:
+                return
+            self.search_lbl.configure(text=(f"{t.hit_idx + 1}/{n}" + ("+" if capped else "")) if n else
+                                      ("Nema" if q else ""))
+            if not q:
+                self.status("Spreman")
+            elif n:
+                self.status(f"Pronađeno {n}{'+' if capped else ''} pogodaka za '{q}'")
+            else:
+                self.status(f"Nema rezultata za '{q}'")
+        t.search(q, progress, done)
 
     def hit_step(self, d):
         t = self.need()
@@ -1946,7 +2221,8 @@ class App:
         t = self.cur
         self.search_var.set("")
         if t:
-            t.hits, t.hit_idx, t._last_q = [], -1, None
+            t._search_gen = getattr(t, "_search_gen", 0) + 1
+            t.hits, t.hit_idx, t._last_q, t.searching = [], -1, None, False
             t.draw_overlays()
             t.canvas.focus_set()
         self.search_lbl.configure(text="")
@@ -2020,8 +2296,12 @@ class App:
 
     # ----------------------------------------------------------- stranice
     def _pages_changed(self, t, goto=None):
+        t.structural = True
+        t.cur_page = max(0, min(t.cur_page, t.doc.page_count - 1))
+        if goto is not None:
+            goto = max(0, min(goto, t.doc.page_count - 1))
         t.set_modified()
-        t.hits, t.sel_lines, t.undo = [], [], []
+        t.hits, t.hit_idx, t.sel_lines, t.undo = [], -1, [], []
         t.relayout(keep=goto is None)
         t.layout_thumbs()
         t.fill_toc()
@@ -2185,12 +2465,13 @@ class App:
         if not fmt:
             return
         u = t.doc.page_count
+        kw, tlen = text_kw(False)
         for p in t.doc:
             r = p.rect
             txt = fmt.replace("{n}", str(p.number + 1)).replace("{u}", str(u))
-            tw = fitz.get_text_length(txt, fontname="helv", fontsize=10)
+            tw = tlen(txt, fontsize=10)
             pt = fitz.Point(r.width / 2 - tw / 2, r.height - 22) * p.derotation_matrix
-            p.insert_text(pt, txt, fontsize=10, fontname="helv", color=(0.25, 0.25, 0.25), rotate=p.rotation)
+            p.insert_text(pt, txt, fontsize=10, color=(0.25, 0.25, 0.25), rotate=p.rotation, **kw)
         self._pages_changed(t, t.cur_page)
 
     def add_watermark(self):
@@ -2200,17 +2481,18 @@ class App:
         txt = simpledialog.askstring(APP, "Tekst vodenog žiga:", initialvalue="POVJERLJIVO", parent=self.root)
         if not txt:
             return
+        kw, tlen = text_kw(True)
         for p in t.doc:
             r = p.rect
             fs = min(r.width, r.height) / max(len(txt), 4) * 1.4
             center = fitz.Point(r.width / 2, r.height / 2)
-            tw = fitz.get_text_length(txt, fontname="hebo", fontsize=fs)
+            tw = tlen(txt, fontsize=fs)
             start = center - (tw / 2, -fs / 3)
             m = fitz.Matrix(-35 if r.height >= r.width else -20)
             pt = (start * p.derotation_matrix)
             morph = (center * p.derotation_matrix, m)
-            p.insert_text(pt, txt, fontsize=fs, fontname="hebo", color=(0.8, 0.1, 0.1),
-                          fill_opacity=0.15, stroke_opacity=0.15, rotate=p.rotation, morph=morph, overlay=True)
+            p.insert_text(pt, txt, fontsize=fs, color=(0.8, 0.1, 0.1),
+                          fill_opacity=0.15, stroke_opacity=0.15, rotate=p.rotation, morph=morph, overlay=True, **kw)
         self._pages_changed(t, t.cur_page)
 
     def redact_selection(self):
@@ -2677,7 +2959,17 @@ class App:
             save_cfg(self.cfg)
             for w in (ok_btn, cancel_btn):
                 w.configure(state="disabled")
-            prog = lambda txt: (info.configure(text=txt), d.update())  # noqa: E731
+            d.unbind("<Return>")
+            d.unbind("<Escape>")
+            d.protocol("WM_DELETE_WINDOW", lambda: None)
+
+            def unlock():
+                for w in (ok_btn, cancel_btn):
+                    w.configure(state="normal")
+                d.bind("<Return>", go)
+                d.bind("<Escape>", lambda ev: d.destroy())
+                d.protocol("WM_DELETE_WINDOW", d.destroy)
+            prog = lambda txt: (info.configure(text=txt), d.update_idletasks())  # noqa: E731
             args = (fit.get() == "prilagodi", annots.get(), gray.get(), prog)
             try:
                 if mode == 3 and len(pages) > 1:
@@ -2699,8 +2991,7 @@ class App:
                                       duplex={0: 1, 1: 2, 2: 3}.get(mode, 1))
             except Exception as ex:
                 messagebox.showerror(APP, f"Ispis nije uspio:\n{ex}", parent=d)
-                for w in (ok_btn, cancel_btn):
-                    w.configure(state="normal")
+                unlock()
                 return
             d.destroy()
             self.status(f"Poslano na pisač {pr.get()}: {len(pages)} str. × {k}")
@@ -2797,12 +3088,8 @@ class App:
                 page = t.doc[pno]
                 r = page.rect
                 rotate = (r.width > r.height) != (pw > ph)
-                pix = page.get_pixmap(dpi=rdpi, annots=annots, alpha=False,
-                                      colorspace=fitz.csGRAY if gray else fitz.csRGB)
-                img = Image.frombytes("L" if gray else "RGB", (pix.width, pix.height), pix.samples)
                 pg_w_in, pg_h_in = r.width / 72, r.height / 72
                 if rotate:
-                    img = img.rotate(90, expand=True)
                     pg_w_in, pg_h_in = pg_h_in, pg_w_in
                 if fit:
                     sc = min(pw / (pg_w_in * dpix), ph / (pg_h_in * dpiy))
@@ -2813,6 +3100,14 @@ class App:
                     # stvarna veličina: poravnaj s rubom papira, ne s rubom ispisivog područja
                     x0 = (pw + 2 * offx - w) // 2 - offx
                     y0 = (ph + 2 * offy - h) // 2 - offy
+                # iscrtaj u rezoluciji odredišta (ne veće od 300 dpi) — A3/A0 ne pune memoriju
+                eff = max(72, min(rdpi, w / pg_w_in))
+                pix = page.get_pixmap(dpi=int(eff), annots=annots, alpha=False,
+                                      colorspace=fitz.csGRAY if gray else fitz.csRGB)
+                img = Image.frombytes("L" if gray else "RGB", (pix.width, pix.height), pix.samples)
+                pix = None
+                if rotate:
+                    img = img.rotate(90, expand=True)
                 dc.StartPage()
                 ImageWin.Dib(img).draw(dc.GetHandleOutput(), (x0, y0, x0 + w, y0 + h))
                 dc.EndPage()
