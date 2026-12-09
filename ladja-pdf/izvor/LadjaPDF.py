@@ -2537,22 +2537,222 @@ class App:
         t = self.need()
         if not t:
             return
-        path = t.path
-        if t.modified or not path:
+        if not sys.platform.startswith("win"):
             fd, path = tempfile.mkstemp(suffix=".pdf", prefix="ladja_ispis_")
             os.close(fd)
             t.doc.save(path)
+            try:
+                subprocess.Popen(["lpr", path])
+                self.status("Poslano na zadani pisač.")
+            except Exception as ex:
+                messagebox.showerror(APP, f"Ispis nije uspio:\n{ex}")
+            return
         try:
-            if sys.platform.startswith("win"):
-                os.startfile(path, "print")
-            elif sys.platform == "darwin":
-                subprocess.Popen(["lpr", path])
-            else:
-                subprocess.Popen(["lpr", path])
-            self.status("Poslano na pisač (zadani pisač sustava).")
+            import win32print  # noqa: F401
+            import win32ui  # noqa: F401
+            from PIL import ImageWin  # noqa: F401
+        except ImportError:
+            messagebox.showerror(APP, "Za ispis nedostaju paketi.\n\nU terminalu pokreni:\n"
+                                      "  pip install pywin32 pillow\n\n(U instaliranoj verziji ovo je već uključeno.)")
+            return
+        self.print_dialog(t)
+
+    def print_dialog(self, t):
+        import win32print
+        try:
+            printers = [p[2] for p in win32print.EnumPrinters(
+                win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS)]
+        except Exception:
+            printers = []
+        if not printers:
+            messagebox.showerror(APP, "Na ovom računalu nije instaliran nijedan pisač.")
+            return
+        try:
+            default = win32print.GetDefaultPrinter()
+        except Exception:
+            default = printers[0]
+        if not hasattr(self, "_devmodes"):
+            self._devmodes = {}
+        n = t.doc.page_count
+
+        d = tk.Toplevel(self.root)
+        d.title("Ispis")
+        d.transient(self.root)
+        d.resizable(False, False)
+        d.configure(bg=BOJE["bg"])
+        frm = tk.Frame(d, bg=BOJE["bg"], padx=16, pady=12)
+        frm.pack(fill="both")
+
+        def lab(txt, r):
+            tk.Label(frm, text=txt, bg=BOJE["bg"], fg=BOJE["fg"]).grid(row=r, column=0, sticky="w", pady=5)
+
+        lab("Pisač:", 0)
+        pr = tk.StringVar(value=self.cfg.get("pisac") if self.cfg.get("pisac") in printers else
+                          (default if default in printers else printers[0]))
+        pf = tk.Frame(frm, bg=BOJE["bg"])
+        pf.grid(row=0, column=1, sticky="w")
+        ttk.Combobox(pf, textvariable=pr, values=printers, state="readonly", width=38).pack(side="left")
+        ttk.Button(pf, text="Svojstva...", command=lambda: self._printer_props(pr.get(), d)).pack(side="left", padx=6)
+
+        lab("Stranice:", 1)
+        rng = tk.StringVar(value="sve")
+        rf = tk.Frame(frm, bg=BOJE["bg"])
+        rf.grid(row=1, column=1, sticky="w")
+        custom = tk.StringVar(value=f"1-{n}")
+        for val, txt in (("sve", f"Sve ({n})"), ("trenutna", f"Trenutna ({t.cur_page + 1})"), ("raspon", "Raspon:")):
+            tk.Radiobutton(rf, text=txt, variable=rng, value=val, bg=BOJE["bg"], fg=BOJE["fg"],
+                           selectcolor=BOJE["panel2"], activebackground=BOJE["bg"],
+                           activeforeground=BOJE["fg"]).pack(side="left")
+        e = ttk.Entry(rf, textvariable=custom, width=12)
+        e.pack(side="left")
+        e.bind("<FocusIn>", lambda ev: rng.set("raspon"))
+
+        lab("Broj kopija:", 2)
+        copies = tk.IntVar(value=1)
+        ttk.Spinbox(frm, from_=1, to=99, textvariable=copies, width=5).grid(row=2, column=1, sticky="w")
+
+        lab("Veličina:", 3)
+        fit = tk.StringVar(value=self.cfg.get("ispis_velicina", "prilagodi"))
+        ff = tk.Frame(frm, bg=BOJE["bg"])
+        ff.grid(row=3, column=1, sticky="w")
+        for val, txt in (("prilagodi", "Prilagodi papiru"), ("stvarna", "Stvarna veličina")):
+            tk.Radiobutton(ff, text=txt, variable=fit, value=val, bg=BOJE["bg"], fg=BOJE["fg"],
+                           selectcolor=BOJE["panel2"], activebackground=BOJE["bg"],
+                           activeforeground=BOJE["fg"]).pack(side="left")
+
+        annots = tk.BooleanVar(value=True)
+        gray = tk.BooleanVar(value=bool(self.cfg.get("ispis_sivo", False)))
+        for r, (var, txt) in enumerate(((annots, "Ispiši bilješke, oznake i potpise"),
+                                        (gray, "Crno-bijelo (štedi boju)")), start=4):
+            tk.Checkbutton(frm, text=txt, variable=var, bg=BOJE["bg"], fg=BOJE["fg"], selectcolor=BOJE["panel2"],
+                           activebackground=BOJE["bg"], activeforeground=BOJE["fg"]).grid(
+                row=r, column=1, sticky="w")
+
+        info = tk.Label(frm, text="", bg=BOJE["bg"], fg=BOJE["muted"])
+        info.grid(row=6, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        def go(_=None):
+            try:
+                if rng.get() == "sve":
+                    pages = list(range(n))
+                elif rng.get() == "trenutna":
+                    pages = [t.cur_page]
+                else:
+                    pages = parse_range(custom.get(), n)
+                k = max(1, int(copies.get()))
+            except Exception:
+                messagebox.showerror(APP, "Neispravan raspon stranica ili broj kopija.", parent=d)
+                return
+            self.cfg["pisac"] = pr.get()
+            self.cfg["ispis_velicina"] = fit.get()
+            self.cfg["ispis_sivo"] = gray.get()
+            save_cfg(self.cfg)
+            for w in (ok_btn, cancel_btn):
+                w.configure(state="disabled")
+            try:
+                self._print_pages(t, pr.get(), pages, k, fit.get() == "prilagodi", annots.get(), gray.get(),
+                                  lambda txt: (info.configure(text=txt), d.update()))
+            except Exception as ex:
+                messagebox.showerror(APP, f"Ispis nije uspio:\n{ex}", parent=d)
+                for w in (ok_btn, cancel_btn):
+                    w.configure(state="normal")
+                return
+            d.destroy()
+            self.status(f"Poslano na pisač {pr.get()}: {len(pages)} str. × {k}")
+
+        bf = tk.Frame(d, bg=BOJE["bg"])
+        bf.pack(fill="x", padx=16, pady=(0, 14))
+        ok_btn = tk.Button(bf, text="  🖨  Ispiši  ", command=go, bg=BOJE["accent"], fg="white", relief="flat",
+                           font=("Segoe UI", 10, "bold"), padx=10, pady=4)
+        ok_btn.pack(side="right")
+        cancel_btn = tk.Button(bf, text="Odustani", command=d.destroy, relief="flat", padx=10, pady=4)
+        cancel_btn.pack(side="right", padx=8)
+        d.bind("<Return>", go)
+        d.bind("<Escape>", lambda ev: d.destroy())
+        d.grab_set()
+        ok_btn.focus_set()
+
+    def _printer_props(self, name, parent):
+        """Otvori prozor postavki pisača (obostrano, papir, kvaliteta...)."""
+        import win32print
+        import win32con
+        try:
+            h = win32print.OpenPrinter(name)
+            try:
+                dm = self._devmodes.get(name) or win32print.GetPrinter(h, 2)["pDevMode"]
+                hwnd = int(parent.wm_frame(), 16)
+                r = win32print.DocumentProperties(hwnd, h, name, dm, dm,
+                                                  win32con.DM_IN_PROMPT | win32con.DM_IN_BUFFER |
+                                                  win32con.DM_OUT_BUFFER)
+                if r == 1:  # IDOK
+                    self._devmodes[name] = dm
+            finally:
+                win32print.ClosePrinter(h)
         except Exception as ex:
-            messagebox.showerror(APP, f"Ispis nije uspio:\n{ex}\n\nNa Windowsima mora biti instaliran program koji "
-                                      f"zna ispisivati PDF ili postavljen zadani pisač.")
+            messagebox.showerror(APP, f"Ne mogu otvoriti svojstva pisača:\n{ex}", parent=parent)
+
+    def _print_pages(self, t, name, pages, copies, fit, annots, gray, progress):
+        import win32print
+        import win32ui
+        import win32gui
+        import win32con
+        from PIL import Image, ImageWin
+        dm = self._devmodes.get(name)
+        if dm is None:
+            h = win32print.OpenPrinter(name)
+            try:
+                dm = win32print.GetPrinter(h, 2)["pDevMode"]
+            finally:
+                win32print.ClosePrinter(h)
+        hdc = win32gui.CreateDC("WINSPOOL", name, dm)
+        dc = win32ui.CreateDCFromHandle(hdc)
+        try:
+            pw = dc.GetDeviceCaps(win32con.HORZRES)      # ispisivo područje u točkicama
+            ph = dc.GetDeviceCaps(win32con.VERTRES)
+            dpix = dc.GetDeviceCaps(win32con.LOGPIXELSX)
+            dpiy = dc.GetDeviceCaps(win32con.LOGPIXELSY)
+            offx = dc.GetDeviceCaps(win32con.PHYSICALOFFSETX)
+            offy = dc.GetDeviceCaps(win32con.PHYSICALOFFSETY)
+            rdpi = max(150, min(300, dpix))                 # rezolucija iscrtavanja
+            title = os.path.basename(t.path) if t.path else "Lađa PDF"
+            dc.StartDoc(title)
+            total = len(pages) * copies
+            done = 0
+            for _ in range(copies):
+                for pno in pages:
+                    done += 1
+                    progress(f"Ispisujem {done}/{total}...")
+                    page = t.doc[pno]
+                    r = page.rect
+                    rotate = (r.width > r.height) != (pw > ph)
+                    pix = page.get_pixmap(dpi=rdpi, annots=annots, alpha=False,
+                                          colorspace=fitz.csGRAY if gray else fitz.csRGB)
+                    img = Image.frombytes("L" if gray else "RGB", (pix.width, pix.height), pix.samples)
+                    pg_w_in, pg_h_in = r.width / 72, r.height / 72
+                    if rotate:
+                        img = img.rotate(90, expand=True)
+                        pg_w_in, pg_h_in = pg_h_in, pg_w_in
+                    if fit:
+                        sc = min(pw / (pg_w_in * dpix), ph / (pg_h_in * dpiy))
+                        w, h = int(pg_w_in * dpix * sc), int(pg_h_in * dpiy * sc)
+                        x0, y0 = (pw - w) // 2, (ph - h) // 2
+                    else:
+                        w, h = int(pg_w_in * dpix), int(pg_h_in * dpiy)
+                        # stvarna veličina: poravnaj s rubom papira, ne s rubom ispisivog područja
+                        x0 = (pw + 2 * offx - w) // 2 - offx
+                        y0 = (ph + 2 * offy - h) // 2 - offy
+                    dc.StartPage()
+                    ImageWin.Dib(img).draw(dc.GetHandleOutput(), (x0, y0, x0 + w, y0 + h))
+                    dc.EndPage()
+            dc.EndDoc()
+        except Exception:
+            try:
+                dc.AbortDoc()
+            except Exception:
+                pass
+            raise
+        finally:
+            dc.DeleteDC()
 
     def show_in_folder(self):
         t = self.need()
@@ -2636,6 +2836,10 @@ def samotest(out):
         r = tk.Tk()
         tk.PhotoImage(master=r, data=pix.tobytes("ppm"))
         r.destroy()
+        if sys.platform.startswith("win"):
+            import win32print, win32ui, win32gui, win32con  # noqa: F401,E401
+            from PIL import Image, ImageWin  # noqa: F401
+            win32print.EnumPrinters(win32print.PRINTER_ENUM_LOCAL)
         res = "OK"
     except Exception as ex:
         res = f"GRESKA: {ex!r}"

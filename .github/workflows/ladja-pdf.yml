@@ -42,13 +42,13 @@ jobs:
       - name: Instaliraj alate
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pymupdf windnd pyinstaller
+          python -m pip install pymupdf windnd pywin32 pillow pyinstaller
 
       - name: Izgradi LadjaPDF.exe
         working-directory: ladja-pdf/izvor
         run: |
           python -m py_compile LadjaPDF.py
-          pyinstaller --noconfirm --clean --windowed --name LadjaPDF --icon ladja.ico --add-data "ladja.ico;." LadjaPDF.py
+          pyinstaller --noconfirm --clean --windowed --name LadjaPDF --icon ladja.ico --add-data "ladja.ico;." --hidden-import win32print --hidden-import win32ui --hidden-import win32gui --hidden-import win32con --hidden-import PIL.ImageWin LadjaPDF.py
           if (-not (Test-Path dist/LadjaPDF/LadjaPDF.exe)) { throw "Nema exe" }
 
       - name: Samotest izgradenog programa
