@@ -1,0 +1,103 @@
+name: Lada PDF - izgradi i objavi
+
+# Kad se promijeni ladja-pdf/izvor/, na Windowsu napravi LadjaPDF.exe (PyInstaller),
+# instalaciju LadjaPDF_Setup.exe (NSIS), LadjaPDF.zip i verzija.json te ih objavi u ladja-pdf/.
+# Instalirani programi citaju verzija.json i sami se nadograde.
+on:
+  push:
+    branches: [main]
+    paths: ['ladja-pdf/izvor/**', '.github/workflows/ladja-pdf.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ladja-pdf
+  cancel-in-progress: false
+
+jobs:
+  izgradi:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Broj verzije
+        run: |
+          $v = "{0}.{1}" -f (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd'), $env:GITHUB_RUN_NUMBER
+          "VERZIJA=$v" >> $env:GITHUB_ENV
+          $f = 'ladja-pdf/izvor/LadjaPDF.py'
+          $t = (Get-Content $f -Raw -Encoding utf8).Replace('VERZIJA = "dev"', "VERZIJA = `"$v`"")
+          [IO.File]::WriteAllText((Resolve-Path $f), $t, (New-Object Text.UTF8Encoding $false))
+          if (-not (Select-String -Path $f -SimpleMatch "VERZIJA = `"$v`"" -Quiet)) { throw "Verzija nije upisana" }
+          Write-Host "Verzija $v"
+
+      - name: Instaliraj alate
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pymupdf windnd pyinstaller
+
+      - name: Izgradi LadjaPDF.exe
+        working-directory: ladja-pdf/izvor
+        run: |
+          python -m py_compile LadjaPDF.py
+          pyinstaller --noconfirm --clean --windowed --name LadjaPDF --icon ladja.ico --add-data "ladja.ico;." LadjaPDF.py
+          if (-not (Test-Path dist/LadjaPDF/LadjaPDF.exe)) { throw "Nema exe" }
+
+      - name: Samotest izgradenog programa
+        working-directory: ladja-pdf/izvor
+        run: |
+          $out = Join-Path $PWD 'samotest.txt'
+          $p = Start-Process -FilePath dist/LadjaPDF/LadjaPDF.exe -ArgumentList '--samotest', "`"$out`"" -Wait -PassThru
+          $r = Get-Content $out -Raw
+          Write-Host "Rezultat: $r"
+          if ($r.Trim() -ne 'OK') { throw "Samotest nije prosao: $r" }
+
+      - name: Napravi instalaciju (NSIS)
+        working-directory: ladja-pdf/izvor
+        run: |
+          $mk = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $mk)) { choco install nsis -y --no-progress | Out-Null }
+          if (-not (Test-Path $mk)) { $mk = "$env:ProgramFiles\NSIS\makensis.exe" }
+          & $mk /V2 "/DVERZIJA=$env:VERZIJA" installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis nije uspio" }
+
+      - name: Pripremi datoteke za objavu
+        run: |
+          Copy-Item ladja-pdf/izvor/LadjaPDF_Setup.exe ladja-pdf/LadjaPDF_Setup.exe -Force
+          Remove-Item ladja-pdf/LadjaPDF.zip -ErrorAction SilentlyContinue
+          Push-Location ladja-pdf/izvor/dist
+          7z a -tzip -mx=7 ../../LadjaPDF.zip LadjaPDF | Out-Null
+          Pop-Location
+          $h = (Get-FileHash ladja-pdf/LadjaPDF.zip -Algorithm SHA256).Hash.ToLower()
+          $j = [ordered]@{
+            verzija    = $env:VERZIJA
+            zip        = 'https://raw.githubusercontent.com/giljevicivan-gif/preuzmi/main/ladja-pdf/LadjaPDF.zip'
+            zip_sha256 = $h
+            setup      = 'https://raw.githubusercontent.com/giljevicivan-gif/preuzmi/main/ladja-pdf/LadjaPDF_Setup.exe'
+          } | ConvertTo-Json -Compress
+          [IO.File]::WriteAllText((Join-Path $PWD 'ladja-pdf/verzija.json'), $j, (New-Object Text.UTF8Encoding $false))
+          Get-Content ladja-pdf/verzija.json
+          Get-ChildItem ladja-pdf | Format-Table Name, Length
+
+      - name: Objavi
+        run: |
+          git checkout -- ladja-pdf/izvor/LadjaPDF.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ladja-pdf/LadjaPDF_Setup.exe ladja-pdf/LadjaPDF.zip ladja-pdf/verzija.json
+          git commit -m "Lada PDF: verzija $env:VERZIJA (${env:GITHUB_SHA})"
+          for ($i = 0; $i -lt 5; $i++) {
+            git pull --rebase origin main
+            git push origin HEAD:main
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds 5
+          }
+          throw "Push nije uspio"

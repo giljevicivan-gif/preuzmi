@@ -1,0 +1,5 @@
+build/
+dist/
+*.spec
+samotest.txt
+__pycache__/
