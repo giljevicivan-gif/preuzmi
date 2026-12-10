@@ -41,29 +41,48 @@ CONFIG = os.path.join(os.path.expanduser("~"), ".ladja_pdf.json")
 GAP = 14
 
 # ---------------------------------------------------------------- boje / tema
-BOJE = {
-    "bg": "#1f2430", "panel": "#272d3b", "panel2": "#2f3647", "fg": "#e6e9ef",
-    "muted": "#9aa3b5", "accent": "#2e8bc0", "accent2": "#f0a030",
-    "canvas": "#3a4152", "sel": "#2e8bc0",
+TEME = {
+    "Svijetla": {"bg": "#e9eef5", "panel": "#f7f9fc", "panel2": "#dde5ef", "fg": "#1b2533", "muted": "#566175",
+                 "accent": "#1f6fb2", "accent2": "#e8890c", "canvas": "#c5d0dd", "sel": "#1f6fb2",
+                 "sep": "#b8c3d1", "shadow": "#98a5b6", "title": "#1b2533", "link": "#1f5f99", "btn_fg": "#ffffff",
+                 "ikona": "#24364d"},
+    "Plava": {"bg": "#1e3a5c", "panel": "#24476f", "panel2": "#2f5a88", "fg": "#f1f5fa", "muted": "#bccbdd",
+              "accent": "#f0a030", "accent2": "#ffcc4d", "canvas": "#58779a", "sel": "#f0a030",
+              "sep": "#3f6a9a", "shadow": "#16304a", "title": "#ffffff", "link": "#ffe08a", "btn_fg": "#1e3a5c",
+              "ikona": "#f1f5fa"},
+    "Tamna": {"bg": "#1f2430", "panel": "#272d3b", "panel2": "#2f3647", "fg": "#e6e9ef", "muted": "#9aa3b5",
+              "accent": "#2e8bc0", "accent2": "#f0a030", "canvas": "#3a4152", "sel": "#2e8bc0",
+              "sep": "#444b5c", "shadow": "#1a1e27", "title": "#ffffff", "link": "#cfe6ff", "btn_fg": "#ffffff",
+              "ikona": "#e6e9ef"},
 }
+BOJE = dict(TEME["Svijetla"])
+
+
+def postavi_temu(ime):
+    BOJE.clear()
+    BOJE.update(TEME.get(ime, TEME["Svijetla"]))
+
+
 OZNAKE_BOJE = {"Žuta": (1, 0.93, 0.2), "Zelena": (0.4, 0.9, 0.4), "Plava": (0.4, 0.75, 1),
                "Ružičasta": (1, 0.5, 0.75), "Crvena": (0.9, 0.15, 0.15), "Crna": (0, 0, 0)}
 
-ALATI = [
-    ("ruka", "✋", "Ruka — pomicanje, linkovi, popunjavanje obrazaca (H)"),
-    ("tekst", "𝐈", "Odabir teksta — povuci za kopiranje (T)"),
-    ("highlight", "🖍", "Označi tekst (marker)"),
-    ("underline", "U̲", "Podcrtaj tekst"),
-    ("strike", "S̶", "Precrtaj tekst"),
-    ("note", "🗨", "Ljepljiva bilješka"),
-    ("freetext", "T", "Tekstni okvir — piši po stranici"),
-    ("ink", "✎", "Slobodno crtanje"),
-    ("rect", "▭", "Pravokutnik"),
-    ("circle", "◯", "Krug / elipsa"),
-    ("arrow", "➝", "Strelica"),
-    ("sign", "✍", "Potpis — klikni gdje ga želiš staviti"),
-    ("stamp", "⎔", "Pečat (ODOBRENO, PLAĆENO...)"),
-    ("eraser", "⌫", "Gumica — klikni na bilješku za brisanje"),
+ALATI = [  # ključ, natpis ispod ikone, opis
+    ("ruka", "Ruka", "Ruka — pomicanje, linkovi, popunjavanje obrazaca (H)"),
+    ("tekst", "Odaberi", "Odabir teksta — povuci za kopiranje (T)"),
+    ("highlight", "Marker", "Označi tekst (marker)"),
+    ("underline", "Podcrtaj", "Podcrtaj tekst"),
+    ("strike", "Precrtaj", "Precrtaj tekst"),
+    ("note", "Bilješka", "Ljepljiva bilješka"),
+    ("freetext", "Tekst", "Tekstni okvir — piši po stranici"),
+    ("fill", "Ispuni", "Brzo ispuni — tekst, današnji datum, kvačica ✓ ili križić ✗"),
+    ("ink", "Crtaj", "Slobodno crtanje"),
+    ("rect", "Okvir", "Pravokutnik"),
+    ("circle", "Krug", "Krug / elipsa"),
+    ("arrow", "Strelica", "Strelica"),
+    ("sign", "Potpis", "Potpis — klikni gdje ga želiš staviti"),
+    ("stamp", "Pečat", "Pečat (ODOBRENO, PLAĆENO...)"),
+    ("image", "Slika", "Slika / pečat tvrtke / skenirani potpis iz datoteke"),
+    ("eraser", "Gumica", "Gumica — klikni na bilješku za brisanje"),
 ]
 PECATI = ["ODOBRENO", "PLAĆENO", "ODBIJENO", "PRIMLJENO", "KOPIJA", "POVJERLJIVO", "NACRT", "HITNO"]
 
@@ -132,8 +151,375 @@ def text_kw(bold=False):
     return {"fontname": name}, lambda txt, fontsize: fitz.get_text_length(txt, fontname=name, fontsize=fontsize)
 
 
+_ZAMJENE = str.maketrans({"č": "c", "ć": "c", "š": "s", "ž": "z", "đ": "d"})
+_STOP = {"kako", "da", "se", "je", "u", "na", "i", "za", "mi", "me", "moze", "mogu", "li", "sto", "ne", "znam",
+         "zelim", "hocu", "treba", "trebam", "neki", "neku", "nesto", "jedan", "jednu", "to", "ovo", "taj", "bi",
+         "s", "sa", "iz", "od", "do", "po", "kad", "gdje", "di", "a", "ali", "ili", "moj", "moju", "mog", "svoj",
+         "svoju", "ga", "ju", "ih", "the", "kao", "malo", "jos", "sve", "napraviti", "napravit", "uciniti"}
+
+
+def norm_tokens(text):
+    t = text.lower().translate(_ZAMJENE).replace("dj", "d")
+    t = re.sub(r"[^a-z0-9]+", " ", t)
+    return [w for w in t.split() if w and w not in _STOP]
+
+
+def _sim(q, e):
+    if q == e:
+        return 1.0
+    n = 0
+    for a, b in zip(q, e):
+        if a != b:
+            break
+        n += 1
+    if n >= 4 or (n >= 3 and min(len(q), len(e)) <= 4):
+        return 0.6 + 0.4 * n / max(len(q), len(e))
+    if len(q) >= 4:
+        import difflib
+        r = difflib.SequenceMatcher(None, q, e).ratio()
+        if r >= 0.78:
+            return r * 0.85
+    return 0.0
+
+
+def guide_search(entries, query, limit=10):
+    q = norm_tokens(query)
+    if not q:
+        return []
+    qtxt = " ".join(q)
+    scored = []
+    for e in entries:
+        tok = e.get("_tok") or set()
+        sc = 0.0
+        for w in q:
+            best = max((_sim(w, t) for t in tok), default=0.0)
+            sc += best if w != "pdf" else best * 0.2
+        if len(q) > 1 and qtxt in e.get("_txt", ""):
+            sc += 1.5
+        if sc > 0.55:
+            scored.append((sc, e))
+    scored.sort(key=lambda x: -x[0])
+    return [e for _, e in scored[:limit]]
+
+
+def racun_iz_xml(data):
+    """Kratak čitljivi prikaz e-Računa (UBL 2.1 / EN 16931). Vraća None ako nije račun."""
+    try:
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(data)
+    except Exception:
+        return None
+
+    def ln(el):
+        return el.tag.split("}")[-1]
+    if ln(root) not in ("Invoice", "CreditNote", "CrossIndustryInvoice"):
+        return None
+
+    def first(el, *path):
+        cur = [el]
+        for p in path:
+            nxt = []
+            for c in cur:
+                nxt += [x for x in c if ln(x) == p]
+            cur = nxt
+            if not cur:
+                return None
+        return cur[0]
+
+    def txt(el, *path):
+        x = first(el, *path)
+        return (x.text or "").strip() if x is not None else ""
+
+    def party(tag):
+        p = first(root, tag, "Party")
+        if p is None:
+            return ""
+        name = txt(p, "PartyLegalEntity", "RegistrationName") or txt(p, "PartyName", "Name")
+        oib = txt(p, "PartyTaxScheme", "CompanyID") or txt(p, "PartyLegalEntity", "CompanyID")
+        adr = ", ".join(x for x in (txt(p, "PostalAddress", "StreetName"), txt(p, "PostalAddress", "CityName")) if x)
+        return "\n   ".join(x for x in (name, ("OIB/PDV ID: " + oib) if oib else "", adr) if x)
+    out = [("Odobrenje" if ln(root) == "CreditNote" else "Račun") + f" broj: {txt(root, 'ID')}",
+           f"Datum izdavanja: {txt(root, 'IssueDate')}    Dospijeće: {txt(root, 'DueDate')}", "",
+           "Prodavatelj:\n   " + party("AccountingSupplierParty"), "",
+           "Kupac:\n   " + party("AccountingCustomerParty"), "", "Stavke:"]
+    for line in [x for x in root if ln(x) in ("InvoiceLine", "CreditNoteLine")]:
+        qty = txt(line, "InvoicedQuantity") or txt(line, "CreditedQuantity")
+        out.append(f"   • {txt(line, 'Item', 'Name')}   {qty} × {txt(line, 'Price', 'PriceAmount')}"
+                   f"   = {txt(line, 'LineExtensionAmount')}")
+    cur = txt(root, "DocumentCurrencyCode")
+    out += ["", f"Osnovica: {txt(root, 'LegalMonetaryTotal', 'TaxExclusiveAmount')} {cur}",
+            f"PDV: {txt(root, 'TaxTotal', 'TaxAmount')} {cur}",
+            f"ZA PLATITI: {txt(root, 'LegalMonetaryTotal', 'PayableAmount')} {cur}"]
+    iban = txt(root, "PaymentMeans", "PayeeFinancialAccount", "ID")
+    if iban:
+        out.append(f"IBAN: {iban}    Poziv na broj: {txt(root, 'PaymentMeans', 'PaymentID')}")
+    return "\n".join(out)
+
+
+def office_u_pdf(path):
+    """Word/Excel/PowerPoint -> PDF preko instaliranog Microsoft Officea, inače LibreOffice. Vraća putanju PDF-a."""
+    path = os.path.abspath(path)
+    ext = os.path.splitext(path)[1].lower()
+    out_dir = tempfile.mkdtemp(prefix="ladja_office_")
+    out = os.path.join(out_dir, os.path.splitext(os.path.basename(path))[0] + ".pdf")
+    errors = []
+    if sys.platform.startswith("win"):
+        try:
+            import win32com.client
+            if ext in (".doc", ".docx", ".rtf", ".odt"):
+                app = win32com.client.DispatchEx("Word.Application")
+                app.Visible = False
+                try:
+                    d = app.Documents.Open(path, ReadOnly=True, AddToRecentFiles=False)
+                    d.ExportAsFixedFormat(out, 17)
+                    d.Close(False)
+                finally:
+                    app.Quit()
+            elif ext in (".xls", ".xlsx", ".ods", ".csv"):
+                app = win32com.client.DispatchEx("Excel.Application")
+                app.Visible = False
+                app.DisplayAlerts = False
+                try:
+                    wb = app.Workbooks.Open(path, ReadOnly=True)
+                    wb.ExportAsFixedFormat(0, out)
+                    wb.Close(False)
+                finally:
+                    app.Quit()
+            elif ext in (".ppt", ".pptx", ".odp"):
+                app = win32com.client.DispatchEx("PowerPoint.Application")
+                try:
+                    pr = app.Presentations.Open(path, ReadOnly=True, WithWindow=False)
+                    pr.SaveAs(out, 32)
+                    pr.Close()
+                finally:
+                    app.Quit()
+            if os.path.isfile(out):
+                return out
+        except Exception as ex:
+            errors.append(f"Microsoft Office: {ex}")
+    cands = ["soffice"]
+    for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
+        if base:
+            cands.append(os.path.join(base, "LibreOffice", "program", "soffice.exe"))
+    for c in cands:
+        try:
+            subprocess.run([c, "--headless", "--convert-to", "pdf", "--outdir", out_dir, path],
+                           capture_output=True, timeout=180, creationflags=0x08000000 if os.name == "nt" else 0)
+            if os.path.isfile(out):
+                return out
+        except Exception as ex:
+            errors.append(f"LibreOffice: {ex}")
+    raise RuntimeError("Za pretvorbu treba instaliran Microsoft Office ili LibreOffice.\n\n" + "\n".join(errors[:2]))
+
+
 def hexcol(rgb):
     return "#%02x%02x%02x" % tuple(int(c * 255) for c in rgb)
+
+
+class Ikone:
+    """Ikone u boji, nacrtane u kodu (ne ovise o fontovima sustava). Crta se 4x veće pa smanjuje."""
+
+    def __init__(self, size):
+        self.size = size
+        self.cache = {}
+        try:
+            from PIL import Image, ImageDraw, ImageTk  # noqa: F401
+            self.ok = True
+        except Exception:
+            self.ok = False
+
+    def get(self, name):
+        if not self.ok:
+            return None
+        if name in self.cache:
+            return self.cache[name]
+        from PIL import Image, ImageDraw, ImageTk
+        fn = getattr(self, "i_" + name, None)
+        if fn is None:
+            return None
+        im = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
+        try:
+            fn(ImageDraw.Draw(im), im)
+        except Exception:
+            return None
+        im = im.resize((self.size, self.size), Image.LANCZOS)
+        ph = ImageTk.PhotoImage(im)
+        self.cache[name] = ph
+        return ph
+
+    # pomoćno
+    @property
+    def ink(self):
+        return BOJE.get("ikona", "#24364d")
+
+    def _font(self, px, bold=True):
+        from PIL import ImageFont
+        try:
+            return ImageFont.truetype(unicode_font(bold) or "arial.ttf", px)
+        except Exception:
+            return ImageFont.load_default()
+
+    def _text(self, d, xy, txt, px, fill):
+        f = self._font(px)
+        try:
+            d.text(xy, txt, font=f, fill=fill, anchor="mm")
+        except Exception:
+            d.text(xy, txt, font=f, fill=fill)
+
+    def _magnifier(self, d):
+        d.ellipse((8, 8, 64, 64), fill="#dbeafe", outline=self.ink, width=8)
+        d.line((56, 56, 88, 88), fill=self.ink, width=13)
+
+    # ikone
+    def i_open(self, d, im):
+        d.rounded_rectangle((8, 16, 44, 32), 5, fill="#d9971a")
+        d.rounded_rectangle((8, 24, 88, 80), 6, fill="#d9971a")
+        d.polygon([(8, 40), (94, 40), (84, 82), (8, 82)], fill="#f6c343")
+
+    def i_save(self, d, im):
+        d.rounded_rectangle((10, 8, 86, 88), 10, fill="#2f6fd6")
+        d.rectangle((24, 12, 72, 40), fill="#ffffff")
+        d.rectangle((56, 16, 66, 36), fill="#2f6fd6")
+        d.rounded_rectangle((22, 54, 74, 84), 4, fill="#e8eef8")
+
+    def i_print(self, d, im):
+        d.rectangle((26, 6, 70, 36), fill="#ffffff", outline=self.ink, width=4)
+        d.rounded_rectangle((6, 30, 90, 70), 10, fill="#5f6f82")
+        d.rectangle((22, 56, 74, 90), fill="#ffffff", outline=self.ink, width=4)
+        for y in (66, 76):
+            d.line((30, y, 66, y), fill="#8a97a8", width=4)
+        d.ellipse((74, 38, 82, 46), fill="#4cd964")
+
+    def i_mail(self, d, im):
+        d.rounded_rectangle((6, 20, 90, 78), 6, fill="#ffffff", outline="#2f6fd6", width=7)
+        d.line((8, 24, 48, 54, 88, 24), fill="#2f6fd6", width=7, joint="curve")
+
+    def _circle_arrow(self, d, left):
+        d.ellipse((6, 6, 90, 90), fill=BOJE["accent"])
+        pts = [(60, 26), (60, 70), (30, 48)] if left else [(36, 26), (36, 70), (66, 48)]
+        d.polygon(pts, fill="#ffffff")
+
+    def i_prev(self, d, im):
+        self._circle_arrow(d, True)
+
+    def i_next(self, d, im):
+        self._circle_arrow(d, False)
+
+    def i_zoomout(self, d, im):
+        self._magnifier(d)
+        d.line((22, 36, 50, 36), fill=self.ink, width=8)
+
+    def i_zoomin(self, d, im):
+        self.i_zoomout(d, im)
+        d.line((36, 22, 36, 50), fill=self.ink, width=8)
+
+    def i_search(self, d, im):
+        self._magnifier(d)
+
+    def i_rotate(self, d, im):
+        import math
+        d.arc((12, 12, 84, 84), start=-60, end=210, fill=BOJE["accent"], width=11)
+        a = math.radians(-60)
+        cx, cy = 48 + 36 * math.cos(a), 48 + 36 * math.sin(a)
+        d.polygon([(cx + 14, cy - 2), (cx - 14, cy - 10), (cx - 2, cy + 18)], fill=BOJE["accent"])
+
+    def i_night(self, d, im):
+        d.ellipse((10, 10, 86, 86), fill="#f4c542")
+        d.ellipse((34, -2, 104, 64), fill=(0, 0, 0, 0))
+
+    def i_present(self, d, im):
+        d.rounded_rectangle((4, 10, 92, 66), 6, fill="#2b3a4f")
+        d.polygon([(40, 24), (40, 52), (62, 38)], fill="#ffffff")
+        d.line((48, 66, 48, 82), fill=self.ink, width=6)
+        d.line((28, 86, 68, 86), fill=self.ink, width=6)
+
+    def i_up(self, d, im):
+        d.line((16, 62, 48, 30, 80, 62), fill=self.ink, width=11, joint="curve")
+
+    def i_down(self, d, im):
+        d.line((16, 34, 48, 66, 80, 34), fill=self.ink, width=11, joint="curve")
+
+    def i_guide(self, d, im):
+        d.ellipse((4, 4, 92, 92), fill="#2fa35b")
+        self._text(d, (48, 50), "?", 66, "#ffffff")
+
+    def i_ruka(self, d, im):
+        skin, edge = "#f3c58f", "#9a6a3a"
+        for x, top in ((28, 18), (40, 10), (52, 12), (64, 20)):
+            d.rounded_rectangle((x, top, x + 11, 58), 5, fill=skin, outline=edge, width=3)
+        d.polygon([(10, 50), (20, 44), (30, 58), (28, 70)], fill=skin, outline=edge)
+        d.rounded_rectangle((26, 44, 76, 90), 14, fill=skin, outline=edge, width=3)
+
+    def i_tekst(self, d, im):
+        d.line((48, 14, 48, 82), fill=self.ink, width=8)
+        d.line((32, 12, 64, 12), fill=self.ink, width=7)
+        d.line((32, 84, 64, 84), fill=self.ink, width=7)
+        d.rectangle((60, 34, 90, 62), fill="#9cc3ff")
+
+    def i_highlight(self, d, im):
+        d.rectangle((8, 74, 88, 90), fill="#ffe14d")
+        d.polygon([(30, 60), (68, 22), (84, 38), (46, 76)], fill="#ffd21f", outline=self.ink, width=4)
+        d.polygon([(30, 60), (46, 76), (24, 82)], fill=self.ink)
+
+    def i_underline(self, d, im):
+        self._text(d, (48, 40), "U", 62, self.ink)
+        d.line((16, 84, 80, 84), fill=BOJE["accent"], width=9)
+
+    def i_strike(self, d, im):
+        self._text(d, (48, 48), "S", 66, self.ink)
+        d.line((10, 50, 86, 50), fill="#e03b3b", width=9)
+
+    def i_note(self, d, im):
+        d.polygon([(10, 10), (86, 10), (86, 62), (62, 86), (10, 86)], fill="#ffe066", outline="#c9a400")
+        d.polygon([(62, 86), (86, 62), (62, 62)], fill="#e0b800")
+        for y in (28, 42, 56):
+            d.line((22, y, 72 if y < 56 else 52, y), fill="#a07f00", width=5)
+
+    def i_freetext(self, d, im):
+        d.rounded_rectangle((8, 12, 88, 84), 8, fill="#ffffff", outline=self.ink, width=5)
+        self._text(d, (48, 49), "T", 60, BOJE["accent"])
+
+    def i_fill(self, d, im):
+        d.rounded_rectangle((6, 24, 90, 74), 6, fill="#ffffff", outline=self.ink, width=5)
+        d.line((20, 48, 36, 64, 66, 30), fill="#2fa35b", width=11, joint="curve")
+
+    def i_ink(self, d, im):
+        d.polygon([(22, 66), (64, 24), (78, 38), (36, 80)], fill="#ffb020", outline=self.ink, width=3)
+        d.polygon([(64, 24), (72, 16), (86, 30), (78, 38)], fill="#ff7aa8", outline=self.ink, width=3)
+        d.polygon([(22, 66), (36, 80), (12, 90)], fill="#f1d7a8", outline=self.ink, width=3)
+
+    def i_rect(self, d, im):
+        d.rounded_rectangle((10, 20, 86, 76), 4, outline="#2f6fd6", width=10)
+
+    def i_circle(self, d, im):
+        d.ellipse((10, 16, 86, 80), outline="#2fa35b", width=10)
+
+    def i_arrow(self, d, im):
+        d.line((14, 82, 70, 26), fill="#e03b3b", width=10)
+        d.polygon([(86, 10), (52, 20), (76, 44)], fill="#e03b3b")
+
+    def i_sign(self, d, im):
+        import math
+        d.line((8, 82, 88, 82), fill=BOJE["muted"], width=4)
+        pts = [(10 + i * 2, 54 - 20 * math.sin(i / 4.0) * (1 - i / 50)) for i in range(38)]
+        d.line(pts, fill="#1d3f9e", width=7, joint="curve")
+        d.line((74, 30, 88, 62), fill="#1d3f9e", width=7)
+
+    def i_stamp(self, d, im):
+        d.ellipse((34, 4, 62, 30), fill="#b5332e")
+        d.rectangle((42, 26, 54, 46), fill="#b5332e")
+        d.rounded_rectangle((14, 44, 82, 66), 6, fill="#d9443c")
+        d.rectangle((10, 66, 86, 76), fill="#7a1f1b")
+        d.line((14, 88, 82, 88), fill="#d9443c", width=5)
+
+    def i_image(self, d, im):
+        d.rounded_rectangle((6, 12, 90, 84), 8, fill="#e8f1ff", outline=self.ink, width=5)
+        d.ellipse((58, 22, 74, 38), fill="#f4c542")
+        d.polygon([(12, 78), (38, 42), (56, 64), (66, 52), (86, 78)], fill="#2fa35b")
+
+    def i_eraser(self, d, im):
+        d.polygon([(16, 60), (54, 22), (84, 52), (46, 90)], fill="#ff8fb1", outline=self.ink, width=4)
+        d.polygon([(16, 60), (31, 45), (61, 75), (46, 90)], fill="#8fb8ff", outline=self.ink, width=4)
 
 
 class Tooltip:
@@ -150,7 +536,7 @@ class Tooltip:
         self.tip = t = tk.Toplevel(self.w)
         t.wm_overrideredirect(True)
         t.wm_geometry(f"+{x}+{y}")
-        tk.Label(t, text=self.text, bg="#111", fg="#fff", padx=6, pady=3,
+        tk.Label(t, text=self.text, bg="#1b2533", fg="#ffffff", padx=6, pady=3,
                  font=("Segoe UI", 9)).pack()
 
     def hide(self, _=None):
@@ -179,6 +565,9 @@ class DocTab:
         self.cur_page = 0
         self.structural = False    # brisanje/umetanje/premještanje stranica -> potpuno spremanje
         self.password = None
+        self.display_name = None   # npr. "Ugovor.docx.pdf" za pretvorene datoteke
+        self.wcache = {}           # polja obrasca po stranici
+        self.last_field = None
         self._render_job = None
         self.build()
 
@@ -221,6 +610,20 @@ class DocTab:
         self.annlist.bind("<Double-Button-1>", self.ann_click)
         self.annlist.bind("<Delete>", self.ann_delete)
         self.side.add(af, text="Bilješke")
+
+        pf = ttk.Frame(self.side)
+        self.attlist = tk.Listbox(pf, bg=BOJE["panel"], fg=BOJE["fg"], bd=0, highlightthickness=0,
+                                  selectbackground=BOJE["sel"], font=("Segoe UI", 9), activestyle="none")
+        self.attlist.pack(fill="both", expand=True)
+        self.attlist.bind("<Double-Button-1>", lambda e: self.app.attachment_open())
+        bf = ttk.Frame(pf)
+        bf.pack(fill="x")
+        for txt, fn in (("Otvori", self.app.attachment_open), ("Spremi...", self.app.attachment_save),
+                        ("Dodaj...", self.app.attachment_add)):
+            ttk.Button(bf, text=txt, command=fn).pack(side="left", expand=True, fill="x", padx=1, pady=2)
+        self.side.add(pf, text="Privici")
+        self.att_frame = pf
+        self.toc.bind("<Button-3>", self.toc_menu)
         pw.add(self.side, weight=0)
 
         # glavno platno
@@ -247,6 +650,8 @@ class DocTab:
 
         self.fill_toc()
         self.refresh_annlist()
+        self.fill_attachments()
+        self.canvas.bind("<Tab>", lambda e: (self.next_field(), "break")[1])
 
     def _bind_wheel(self, widget, target, zoomable=False):
         def wheel(e):
@@ -271,7 +676,7 @@ class DocTab:
 
     @property
     def title(self):
-        name = os.path.basename(self.path) if self.path else "Bez naslova.pdf"
+        name = os.path.basename(self.path) if self.path else (self.display_name or "Bez naslova.pdf")
         return ("● " if self.modified else "") + name
 
     def set_modified(self, v=True):
@@ -318,7 +723,7 @@ class DocTab:
         c.delete("all")
         self.items.clear(); self.photos.clear()
         for i, (x0, y0, w, h) in enumerate(self.layout):
-            c.create_rectangle(x0 + 3, y0 + 3, x0 + w + 3, y0 + h + 3, fill="#1a1e27", outline="", tags="shadow")
+            c.create_rectangle(x0 + 3, y0 + 3, x0 + w + 3, y0 + h + 3, fill=BOJE["shadow"], outline="", tags="shadow")
             c.create_rectangle(x0, y0, x0 + w, y0 + h, fill="white", outline="#555", tags="bg")
         c.configure(scrollregion=(0, 0, total_w, y))
         self.total_h = y
@@ -437,12 +842,55 @@ class DocTab:
             if pno in vis:
                 c.create_rectangle(*self.to_canvas(pno, r), outline="", fill="#3399ff",
                                    stipple="gray50", tags="sel")
+        c.delete("form")
+        if self.app.show_forms.get() and self.doc.is_form_pdf:
+            for pno in vis:
+                for r in self.widget_rects(pno):
+                    c.create_rectangle(*self.to_canvas(pno, r), outline="#3d85d8", width=1, fill="#cfe2ff",
+                                       stipple="gray25", tags="form")
+
+    def widget_rects(self, pno):
+        if pno not in self.wcache:
+            try:
+                page = self.doc[pno]
+                self.wcache[pno] = [fitz.Rect(w.rect) for w in (page.widgets() or [])
+                                    if w.field_type != fitz.PDF_WIDGET_TYPE_BUTTON]
+            except Exception:
+                self.wcache[pno] = []
+        return self.wcache[pno]
+
+    def field_order(self):
+        out = []
+        for p in self.doc:
+            for w in p.widgets() or []:
+                if w.field_type in (fitz.PDF_WIDGET_TYPE_BUTTON, fitz.PDF_WIDGET_TYPE_SIGNATURE):
+                    continue
+                r = fitz.Rect(w.rect) * p.rotation_matrix
+                out.append((p.number, round(r.y0 / 6), r.x0, w.xref))
+        out.sort()
+        return [(pno, xref) for pno, _, _, xref in out]
+
+    def next_field(self):
+        if not self.doc.is_form_pdf:
+            return
+        order = self.field_order()
+        if not order:
+            return
+        i = order.index(self.last_field) + 1 if self.last_field in order else 0
+        pno, xref = order[i % len(order)]
+        page = self.doc[pno]
+        for w in page.widgets() or []:
+            if w.xref == xref:
+                self.goto(pno, fitz.Rect(w.rect))
+                self.edit_widget(pno, w)
+                return
 
     def invalidate(self, pno):
         if pno in self.items:
             self.canvas.delete(self.items.pop(pno))
             self.photos.pop(pno, None)
         self.thumb_photos.pop(pno, None)
+        self.wcache.pop(pno, None)
         if pno in self.thumb_items:
             self.tcanvas.delete(self.thumb_items.pop(pno))
         self.render_visible()
@@ -532,12 +980,64 @@ class DocTab:
             toc = self.doc.get_toc()
         except Exception:
             toc = []
-        for lvl, title, page, *_ in toc:
+        for idx, (lvl, title, page, *_) in enumerate(toc):
             par = parents.get(lvl - 1, "")
-            iid = self.toc.insert(par, "end", text=title, values=(page,), open=lvl == 1)
+            iid = self.toc.insert(par, "end", text=title, values=(page, idx), open=lvl == 1)
             parents[lvl] = iid
         if not toc:
-            self.toc.insert("", "end", text="(dokument nema sadržaj)", values=(0,))
+            self.toc.insert("", "end", text="(nema sadržaja — desni klik za dodavanje)", values=(0, -1))
+
+    def toc_menu(self, e):
+        iid = self.toc.identify_row(e.y)
+        if iid:
+            self.toc.selection_set(iid)
+        idx = int(self.toc.item(iid, "values")[1]) if iid else -1
+        m = tk.Menu(self.app.root, tearoff=0)
+        m.add_command(label=f"Dodaj oznaku za stranicu {self.cur_page + 1}...", command=self.toc_add)
+        if idx >= 0:
+            m.add_command(label="Preimenuj...", command=lambda: self.toc_rename(idx))
+            m.add_command(label="Postavi na trenutnu stranicu", command=lambda: self.toc_repage(idx))
+            m.add_command(label="Obriši", command=lambda: self.toc_delete(idx))
+        m.tk_popup(e.x_root, e.y_root)
+
+    def _set_toc(self, toc):
+        try:
+            self.doc.set_toc(toc)
+        except Exception as ex:
+            messagebox.showerror(APP, f"Sadržaj se ne može spremiti:\n{ex}")
+            return
+        self.set_modified()
+        self.structural = True
+        self.fill_toc()
+
+    def toc_add(self):
+        t = simpledialog.askstring("Sadržaj", "Naziv oznake:", parent=self.app.root,
+                                   initialvalue=f"Stranica {self.cur_page + 1}")
+        if t:
+            toc = self.doc.get_toc(simple=True)
+            toc.append([1, t, self.cur_page + 1])
+            self._set_toc(toc)
+
+    def toc_rename(self, idx):
+        toc = self.doc.get_toc(simple=True)
+        t = simpledialog.askstring("Sadržaj", "Novi naziv:", parent=self.app.root, initialvalue=toc[idx][1])
+        if t:
+            toc[idx][1] = t
+            self._set_toc(toc)
+
+    def toc_repage(self, idx):
+        toc = self.doc.get_toc(simple=True)
+        toc[idx][2] = self.cur_page + 1
+        self._set_toc(toc)
+
+    def toc_delete(self, idx):
+        toc = self.doc.get_toc(simple=True)
+        lvl = toc[idx][0]
+        end = idx + 1
+        while end < len(toc) and toc[end][0] > lvl:
+            end += 1
+        del toc[idx:end]
+        self._set_toc(toc)
 
     def toc_click(self, e=None):
         s = self.toc.selection()
@@ -614,6 +1114,28 @@ class DocTab:
             self.annlist.insert("end", "  (učitavam...)")
         elif not self.ann_index:
             self.annlist.insert("end", "  (nema bilješki)")
+
+    def fill_attachments(self):
+        self.attlist.delete(0, "end")
+        try:
+            names = self.doc.embfile_names()
+        except Exception:
+            names = []
+        self.att_names = names
+        for n in names:
+            try:
+                size = self.doc.embfile_info(n).get("size", 0)
+            except Exception:
+                size = 0
+            self.attlist.insert("end", f"📎 {n}  ({size / 1024:.0f} KB)")
+        if not names:
+            self.attlist.insert("end", "  (nema privitaka)")
+        try:
+            self.side.tab(self.att_frame, text=f"Privici ({len(names)})" if names else "Privici")
+        except Exception:
+            pass
+        if names and any(n.lower().endswith(".xml") for n in names):
+            self.app.status("📎 Dokument ima privitak (npr. e-Račun XML) — vidi karticu Privici lijevo.")
 
     def ann_click(self, e=None):
         s = self.annlist.curselection()
@@ -889,6 +1411,34 @@ class DocTab:
             annot.set_opacity(0.85)
             annot.set_info(title="Pečat")
             annot.update()
+        elif mode == "fill":
+            self.fill_menu(e, pno, cx, cy)
+            return
+        elif mode == "image":
+            self.image_menu(e, pno, cx, cy)
+            return
+        elif mode == "crop":
+            self.app.tool.set("ruka")
+            self.app.tool_changed()
+            if rect.width < 20 or rect.height < 20:
+                return
+            r = messagebox.askyesnocancel(APP, "Obrezati samo ovu stranicu?\n\nDa = samo ova stranica\n"
+                                               "Ne = sve stranice iste veličine\nOdustani = ništa")
+            if r is None:
+                return
+            ref = fitz.Rect(page.mediabox)
+            targets = [pno] if r else [p.number for p in self.doc if fitz.Rect(p.mediabox) == ref]
+            for i in targets:
+                pg = self.doc[i]
+                cb = pg.cropbox
+                nr = (rect + (cb.x0, cb.y0, cb.x0, cb.y0)) & pg.mediabox
+                try:
+                    pg.set_cropbox(nr)
+                except Exception as ex:
+                    messagebox.showerror(APP, f"Obrezivanje nije uspjelo:\n{ex}")
+                    return
+            self.app._pages_changed(self, pno)
+            return
         elif mode == "eraser":
             pt = p2
             for an in reversed(list(page.annots() or [])):
@@ -901,6 +1451,108 @@ class DocTab:
         if annot is not None:
             self.undo.append((pno, annot.xref))
             self.after_edit(pno)
+
+    # ----------------------------------------------------------- brzo ispuni / slika
+    def fill_menu(self, e, pno, cx, cy):
+        import datetime
+        today = datetime.date.today().strftime("%d.%m.%Y.")
+        m = tk.Menu(self.app.root, tearoff=0)
+        m.add_command(label="Aa   Upiši tekst...", command=lambda: self.place_fill(pno, cx, cy, "text"))
+        m.add_command(label=f"📅   Današnji datum  ({today})", command=lambda: self.place_fill(pno, cx, cy, "date", today))
+        m.add_command(label="✓   Kvačica", command=lambda: self.place_fill(pno, cx, cy, "check"))
+        m.add_command(label="✗   Križić", command=lambda: self.place_fill(pno, cx, cy, "cross"))
+        m.add_command(label="●   Točka", command=lambda: self.place_fill(pno, cx, cy, "dot"))
+        if self.app.cfg.get("ime_prezime"):
+            ime = self.app.cfg["ime_prezime"]
+            m.add_command(label=f"👤   {ime}", command=lambda: self.place_fill(pno, cx, cy, "date", ime))
+        m.add_separator()
+        m.add_command(label="Postavi svoje ime za brzi upis...", command=self.app.set_full_name)
+        m.tk_popup(e.x_root, e.y_root)
+
+    def place_fill(self, pno, cx, cy, kind, txt=None):
+        page = self.doc[pno]
+        fs = max(8, round(self.app.width.get() * 5))
+        col = (0.05, 0.05, 0.2)
+        annot = None
+        if kind in ("text", "date"):
+            if kind == "text":
+                txt = simpledialog.askstring("Ispuni", "Tekst:", parent=self.app.root)
+                if not txt:
+                    return
+            # širina mjerena fontom koji ima č ć ž š đ (helv ih krivo mjeri), uz malo zalihe
+            try:
+                tw = fitz.get_text_length(txt, fontname="helv", fontsize=fs)
+            except Exception:
+                tw = 0
+            try:
+                tw = max(tw, text_kw(False)[1](txt, fontsize=fs))
+            except Exception:
+                tw = max(tw, len(txt) * fs * 0.65)
+            w, h = tw * 1.15 + 18, fs * 1.6 + 6
+            rect = self.disp_rect(pno, cx + (w / 2 - 3) * self.zoom, cy, w, h)
+            annot = page.add_freetext_annot(rect, txt, fontsize=fs, fontname="helv", text_color=col,
+                                            rotate=page.rotation)
+        else:
+            sz = fs * 1.2
+            x0, y0, _, _ = self.layout[pno]
+            bx, by = (cx - x0) / self.zoom, (cy - y0) / self.zoom
+
+            def P(dx, dy):
+                pt = fitz.Point(bx + dx * sz, by + dy * sz) * page.derotation_matrix
+                return (pt.x, pt.y)
+            if kind == "dot":
+                annot = page.add_circle_annot(self.disp_rect(pno, cx, cy, sz * 0.5, sz * 0.5))
+                annot.set_colors(stroke=col, fill=col)
+            else:
+                strokes = ([[P(-0.5, 0.0), P(-0.15, 0.4), P(0.55, -0.5)]] if kind == "check" else
+                           [[P(-0.45, -0.45), P(0.45, 0.45)], [P(-0.45, 0.45), P(0.45, -0.45)]])
+                annot = page.add_ink_annot(strokes)
+                annot.set_colors(stroke=col)
+                annot.set_border(width=max(1.2, fs / 7))
+        annot.set_info(title="Ispuni")
+        annot.update()
+        self.undo.append((pno, annot.xref))
+        self.after_edit(pno)
+
+    def image_menu(self, e, pno, cx, cy):
+        imgs = [p for p in self.app.cfg.get("slike", []) if os.path.exists(p)]
+        m = tk.Menu(self.app.root, tearoff=0)
+        for lab, v in (("mala", 90), ("srednja", 150), ("velika", 230)):
+            m.add_radiobutton(label=f"Veličina: {lab}", value=v, variable=self.app.img_size)
+        m.add_separator()
+        for p in imgs:
+            m.add_command(label="🖼   " + os.path.basename(p), command=lambda p=p: self.place_image(pno, cx, cy, p))
+        m.add_command(label="➕   Odaberi novu sliku (pečat, potpis, logo)...",
+                      command=lambda: self.new_image(pno, cx, cy))
+        if imgs:
+            m.add_command(label="Očisti popis slika", command=lambda: (self.app.cfg.update(slike=[]),
+                                                                        save_cfg(self.app.cfg)))
+        m.tk_popup(e.x_root, e.y_root)
+
+    def new_image(self, pno, cx, cy):
+        p = self.app.add_stamp_image()
+        if p:
+            self.place_image(pno, cx, cy, p)
+
+    def place_image(self, pno, cx, cy, path):
+        page = self.doc[pno]
+        try:
+            pix = fitz.Pixmap(path)
+            iw, ih = pix.width, pix.height
+            pix = None
+        except Exception as ex:
+            messagebox.showerror(APP, f"Slika se ne može učitati:\n{ex}")
+            return
+        w = float(self.app.img_size.get())
+        h = w * ih / max(iw, 1)
+        if page.rotation in (90, 270):
+            w, h = h, w
+        annot = page.add_stamp_annot(self.disp_rect(pno, cx, cy, w, h), stamp=path)
+        annot.set_info(title="Slika")
+        annot.update()
+        self.undo.append((pno, annot.xref))
+        self.after_edit(pno)
+        self.app.cfg["slika_velicina"] = self.app.img_size.get()
 
     def on_double(self, e):
         """Dvoklik na bilješku = uredi tekst."""
@@ -952,6 +1604,7 @@ class DocTab:
                 return
 
     def edit_widget(self, pno, w):
+        self.last_field = (pno, w.xref)
         t = w.field_type
         name = w.field_label or w.field_name or "Polje"
         try:
@@ -1095,10 +1748,14 @@ class App:
         root.geometry(self.cfg.get("geom", "1280x820"))
         root.minsize(800, 500)
         root.configure(bg=BOJE["bg"])
+        postavi_temu(self.cfg.get("tema", "Svijetla"))
+        root.configure(bg=BOJE["bg"])
         self.tool = tk.StringVar(value="ruka")
         self.night = tk.BooleanVar(value=False)
         self.width = tk.DoubleVar(value=2.0)
         self.stamp_text = tk.StringVar(value=PECATI[0])
+        self.show_forms = tk.BooleanVar(value=self.cfg.get("isticanje_polja", True))
+        self.img_size = tk.IntVar(value=int(self.cfg.get("slika_velicina", 150)))
         self.style()
         self.build_menu()
         self.build_toolbar()
@@ -1111,9 +1768,13 @@ class App:
         self.bind_keys()
         root.protocol("WM_DELETE_WINDOW", self.quit)
         self.setup_dnd()
+        if not files:
+            files = [p for p in self.cfg.get("otvoreno", []) if os.path.exists(p)]
         for f in files:
             self.open_file(f)
         self.root.after(4000, self.check_updates)
+        if getattr(sys, "frozen", False) and sys.platform.startswith("win") and not self.cfg.get("pitao_zadani"):
+            self.root.after(7000, self.ask_default_once)
         self.root.after(15000, self._cleanup_old_updates)
 
     # ----------------------------------------------------------- nadogradnje
@@ -1272,6 +1933,559 @@ class App:
             return
         self.root.destroy()
 
+    # ----------------------------------------------------------- tema / ponovno pokretanje
+    def choose_theme(self):
+        ime = self.tema_var.get()
+        if ime == self.cfg.get("tema", "Svijetla"):
+            return
+        self.cfg["tema"] = ime
+        save_cfg(self.cfg)
+        if messagebox.askyesno(APP, f"Odabrana je tema \"{ime}\".\n\nPrimijeniti odmah? Program će se ponovno "
+                                    f"otvoriti s istim dokumentima (pitat će za spremanje ako treba)."):
+            self.restart()
+
+    def restart(self):
+        files = [t.path for t in self.tabs if t.path]
+        for t in list(self.tabs):
+            if not self.close_tab(t):
+                return
+        self.cfg["geom"] = self.root.geometry()
+        self.cfg["boja"] = list(self.color)
+        self.cfg["olovka"] = list(self.pen_color)
+        save_cfg(self.cfg)
+        cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else [os.path.abspath(__file__)]) + files
+        try:
+            subprocess.Popen(cmd, close_fds=True)
+        except Exception as ex:
+            messagebox.showerror(APP, f"Ponovno pokretanje nije uspjelo — zatvori i otvori program ručno.\n{ex}")
+        self.root.destroy()
+
+    def toggle_forms(self):
+        self.cfg["isticanje_polja"] = self.show_forms.get()
+        save_cfg(self.cfg)
+        if self.cur:
+            self.cur.draw_overlays()
+
+    def set_full_name(self):
+        v = simpledialog.askstring(APP, "Tvoje ime i prezime (za brzi upis u obrasce):",
+                                   initialvalue=self.cfg.get("ime_prezime", ""), parent=self.root)
+        if v is not None:
+            self.cfg["ime_prezime"] = v.strip()
+            save_cfg(self.cfg)
+
+    # ----------------------------------------------------------- zadani program
+    def ask_default_once(self):
+        self.cfg["pitao_zadani"] = True
+        save_cfg(self.cfg)
+        if messagebox.askyesno(APP, "Želiš li da se svi PDF-ovi (npr. iz e-pošte) otvaraju u Lađa PDF-u?"):
+            self.set_default_app()
+
+    def set_default_app(self):
+        if not sys.platform.startswith("win"):
+            messagebox.showinfo(APP, "Ovo se postavlja u postavkama sustava.")
+            return
+        t = self.cur
+        path = t.path if t and t.path else None
+        if not path:
+            path = os.path.join(tempfile.gettempdir(), "Lađa PDF primjer.pdf")
+            d = fitz.open()
+            d.new_page().insert_text((72, 100), "Lađa PDF", fontsize=20)
+            d.save(path)
+            d.close()
+        messagebox.showinfo(APP, "Otvorit će se prozor \"Kako želite otvoriti ovu datoteku?\".\n\n"
+                                 "1. Odaberi Lađa PDF (ako ga nema, klikni \"Više aplikacija\").\n"
+                                 "2. Klikni \"Uvijek\" (ili označi \"Uvijek koristi ovu aplikaciju\").\n\n"
+                                 "Nakon toga svi PDF-ovi otvaraju se u Lađa PDF-u.")
+        try:
+            subprocess.Popen(["rundll32.exe", "shell32.dll,OpenAs_RunDLL", path])
+        except Exception as ex:
+            messagebox.showerror(APP, str(ex))
+
+    # ----------------------------------------------------------- e-pošta
+    def send_email(self):
+        t = self.need()
+        if not t:
+            return
+        path = t.path
+        if t.modified or not path:
+            r = messagebox.askyesnocancel(APP, "Dokument ima nespremljene promjene.\n\nSpremiti ga prije slanja?\n\n"
+                                               "Ne = pošalji kopiju s promjenama, original ostaje kakav je")
+            if r is None:
+                return
+            if r:
+                if not self.save(t):
+                    return
+                path = t.path
+            else:
+                folder = tempfile.mkdtemp(prefix="ladja_posalji_")
+                path = os.path.join(folder, os.path.basename(t.path) if t.path else (t.display_name or "dokument.pdf"))
+                t.doc.save(path, garbage=3, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+        path = os.path.abspath(path)
+        subject = os.path.splitext(os.path.basename(path))[0]
+        if sys.platform.startswith("win"):
+            try:
+                import win32com.client
+                ol = win32com.client.Dispatch("Outlook.Application")
+                m = ol.CreateItem(0)
+                m.Subject = subject
+                m.Attachments.Add(path)
+                m.Display(False)
+                self.status("Otvorena nova poruka u Outlooku s PDF-om u prilogu.")
+                return
+            except Exception:
+                pass
+            threading.Thread(target=self._mapi_send, args=(path, subject), daemon=True).start()
+            return
+        self._email_fallback(path)
+
+    def _mapi_send(self, path, subject):
+        """Zadani program za e-poštu (Thunderbird, Pošta...) preko Simple MAPI."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MapiFileDescW(ctypes.Structure):
+                _fields_ = [("ulReserved", wintypes.ULONG), ("flFlags", wintypes.ULONG),
+                            ("nPosition", wintypes.ULONG), ("lpszPathName", wintypes.LPWSTR),
+                            ("lpszFileName", wintypes.LPWSTR), ("lpFileType", ctypes.c_void_p)]
+
+            class MapiMessageW(ctypes.Structure):
+                _fields_ = [("ulReserved", wintypes.ULONG), ("lpszSubject", wintypes.LPWSTR),
+                            ("lpszNoteText", wintypes.LPWSTR), ("lpszMessageType", wintypes.LPWSTR),
+                            ("lpszDateReceived", wintypes.LPWSTR), ("lpszConversationID", wintypes.LPWSTR),
+                            ("flFlags", wintypes.ULONG), ("lpOriginator", ctypes.c_void_p),
+                            ("nRecipCount", wintypes.ULONG), ("lpRecips", ctypes.c_void_p),
+                            ("nFileCount", wintypes.ULONG), ("lpFiles", ctypes.POINTER(MapiFileDescW))]
+            fd = MapiFileDescW(0, 0, 0xFFFFFFFF, path, os.path.basename(path), None)
+            msg = MapiMessageW(0, subject, "", None, None, None, 0, None, 0, None, 1, ctypes.pointer(fd))
+            fn = ctypes.WinDLL("mapi32.dll").MAPISendMailW
+            fn.argtypes = [ctypes.c_size_t, ctypes.c_size_t, ctypes.POINTER(MapiMessageW), wintypes.ULONG,
+                           wintypes.ULONG]
+            r = fn(0, 0, ctypes.byref(msg), 0x1 | 0x8, 0)   # MAPI_LOGON_UI | MAPI_DIALOG
+            if r not in (0, 1):                              # 1 = korisnik odustao
+                raise OSError(f"MAPI greška {r}")
+        except Exception:
+            self.root.after(0, lambda: self._email_fallback(path))
+
+    def _email_fallback(self, path):
+        messagebox.showinfo(APP, "Nije pronađen program za e-poštu (Outlook ili drugi).\n\nOtvorit ću mapu s "
+                                 "datotekom: dovuci je mišem u poruku (Gmail, web pošta...).")
+        if sys.platform.startswith("win"):
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(path)])
+
+    # ----------------------------------------------------------- brzi ispis
+    def quick_print(self):
+        t = self.need()
+        if not t:
+            return
+        name = self.cfg.get("pisac")
+        if not sys.platform.startswith("win") or not name:
+            return self.print_doc()
+        try:
+            import win32print  # noqa: F401
+        except ImportError:
+            return self.print_doc()
+        pc = self._pcfg(name)
+        mode = int(pc.get("obostrano", self.cfg.get("ispis_obostrano", 0)))
+        if mode == 3:
+            return self.print_doc()
+        if not hasattr(self, "_devmodes"):
+            self._devmodes = {}
+        try:
+            self._print_pages(t, name, list(range(t.doc.page_count)), 1,
+                              pc.get("velicina", "prilagodi") == "prilagodi", pc.get("biljeske", True),
+                              pc.get("sivo", False), lambda txt: (self.status(txt), self.root.update_idletasks()),
+                              duplex={0: 1, 1: 2, 2: 3}.get(mode, 1))
+            self.status(f"Brzi ispis poslan na {name}.")
+        except Exception as ex:
+            messagebox.showerror(APP, f"Brzi ispis nije uspio:\n{ex}\n\nProbaj obični ispis (Ctrl+P).")
+
+    # ----------------------------------------------------------- slike za pečat
+    def add_stamp_image(self):
+        f = filedialog.askopenfilename(title="Odaberi sliku pečata, potpisa ili loga",
+                                       filetypes=[("Slike", "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp")])
+        if not f:
+            return None
+        out = f
+        if messagebox.askyesno(APP, "Ukloniti bijelu pozadinu?\n\nPreporučeno za skenirani pečat ili potpis: "
+                                    "vidi se samo žig ili potpis, bez bijelog pravokutnika."):
+            try:
+                from PIL import Image
+                im = Image.open(f).convert("RGBA")
+                im.thumbnail((1200, 1200))
+                data = []
+                for r, g, b, a in im.getdata():
+                    lum = (r + g + b) / 3
+                    na = 0 if lum > 235 else (a if lum < 175 else int(a * (235 - lum) / 60))
+                    data.append((r, g, b, na))
+                im.putdata(data)
+                bbox = im.getbbox()
+                if bbox:
+                    im = im.crop(bbox)
+                folder = os.path.join(os.path.expanduser("~"), ".ladja_slike")
+                os.makedirs(folder, exist_ok=True)
+                out = os.path.join(folder, os.path.splitext(os.path.basename(f))[0] + ".png")
+                im.save(out)
+            except Exception as ex:
+                messagebox.showwarning(APP, f"Pozadina se ne može ukloniti, koristim originalnu sliku.\n{ex}")
+                out = f
+        lst = self.cfg.setdefault("slike", [])
+        if out in lst:
+            lst.remove(out)
+        lst.insert(0, out)
+        del lst[12:]
+        save_cfg(self.cfg)
+        return out
+
+    # ----------------------------------------------------------- privici
+    def _att_selected(self):
+        t = self.need()
+        if not t:
+            return None, None
+        s = t.attlist.curselection()
+        names = getattr(t, "att_names", [])
+        if not s or s[0] >= len(names):
+            if names:
+                messagebox.showinfo(APP, "Najprije klikni na privitak u popisu.")
+            return t, None
+        return t, names[s[0]]
+
+    def attachment_open(self):
+        t, name = self._att_selected()
+        if not name:
+            return
+        data = t.doc.embfile_get(name)
+        if name.lower().endswith(".xml"):
+            txt = racun_iz_xml(data)
+            if txt:
+                self.show_text(f"e-Račun — {name}", txt)
+                return
+        folder = tempfile.mkdtemp(prefix="ladja_privitak_")
+        path = os.path.join(folder, os.path.basename(name))
+        with open(path, "wb") as f:
+            f.write(data)
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(path)
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as ex:
+            messagebox.showerror(APP, f"Ne mogu otvoriti privitak:\n{ex}")
+
+    def attachment_save(self):
+        t, name = self._att_selected()
+        if not name:
+            return
+        path = filedialog.asksaveasfilename(initialfile=os.path.basename(name))
+        if path:
+            with open(path, "wb") as f:
+                f.write(t.doc.embfile_get(name))
+            self.status("Privitak spremljen: " + path)
+
+    def attachment_add(self):
+        t = self.need()
+        if not t:
+            return
+        f = filedialog.askopenfilename(title="Dodaj privitak u PDF")
+        if not f:
+            return
+        name = os.path.basename(f)
+        if name in t.doc.embfile_names():
+            t.doc.embfile_del(name)
+        with open(f, "rb") as fh:
+            t.doc.embfile_add(name, fh.read(), filename=name)
+        t.structural = True
+        t.set_modified()
+        t.fill_attachments()
+
+    def show_text(self, title, txt):
+        d = tk.Toplevel(self.root)
+        d.title(title)
+        d.configure(bg=BOJE["bg"])
+        tx = tk.Text(d, width=80, height=28, bg=BOJE["panel"], fg=BOJE["fg"], font=("Consolas", 10), wrap="word")
+        tx.pack(fill="both", expand=True, padx=8, pady=8)
+        tx.insert("1.0", txt)
+        tx.configure(state="disabled")
+        tk.Button(d, text="Kopiraj", command=lambda: self.copy_to_clipboard(txt)).pack(side="left", padx=8, pady=(0, 8))
+        tk.Button(d, text="Zatvori", command=d.destroy).pack(side="right", padx=8, pady=(0, 8))
+
+    # ----------------------------------------------------------- obrezivanje / memorandum
+    def start_crop(self):
+        if not self.need():
+            return
+        self.tool.set("crop")
+        self.status("Obrezivanje: povuci okvir preko dijela stranice koji želiš ZADRŽATI (Esc = odustani).")
+
+    def add_letterhead(self):
+        t = self.need()
+        if not t:
+            return
+        f = filedialog.askopenfilename(title="Odaberi PDF s memorandumom (zaglavljem)", filetypes=[("PDF", "*.pdf")])
+        if not f:
+            return
+        try:
+            src = fitz.open(f)
+        except Exception as ex:
+            messagebox.showerror(APP, str(ex))
+            return
+        under = messagebox.askyesnocancel(APP, "Gdje staviti memorandum?\n\nDa = ispod teksta (preporučeno)\n"
+                                               "Ne = iznad teksta\nOdustani = ništa")
+        if under is None:
+            return
+        for p in t.doc:
+            r = (fitz.Rect(p.rect) * p.derotation_matrix).normalize()
+            # 2 stranice memoranduma: prva za prvu stranicu, druga za ostale
+            sp = 0 if (src.page_count == 1 or p.number == 0) else 1
+            p.show_pdf_page(r, src, sp, overlay=not under, rotate=-p.rotation)
+        self._pages_changed(t, t.cur_page)
+
+    # ----------------------------------------------------------- skeniranje
+    def scan_to_pdf(self):
+        if not sys.platform.startswith("win"):
+            messagebox.showinfo(APP, "Skeniranje radi na Windowsima.")
+            return
+        try:
+            import win32com.client
+            dlg = win32com.client.Dispatch("WIA.CommonDialog")
+        except Exception as ex:
+            messagebox.showerror(APP, f"Skeniranje nije dostupno:\n{ex}")
+            return
+        folder = tempfile.mkdtemp(prefix="ladja_sken_")
+        pages = []
+        while True:
+            try:
+                img = dlg.ShowAcquireImage(1, 0, 131072, "{B96B3CAE-0728-11D3-9D7B-0000F81EF32E}", False, True, False)
+            except Exception as ex:
+                if not pages:
+                    messagebox.showerror(APP, "Skener nije pronađen ili je skeniranje prekinuto.\n\n"
+                                              "Provjeri je li skener uključen i spojen.\n\n" + str(ex))
+                    return
+                break
+            if img is None:
+                break
+            path = os.path.join(folder, f"str{len(pages) + 1:03d}.{img.FileExtension or 'jpg'}")
+            img.SaveFile(path)
+            pages.append(path)
+            if not messagebox.askyesno(APP, f"Skenirano stranica: {len(pages)}\n\nSkenirati još jednu stranicu?"):
+                break
+        if not pages:
+            return
+        out = fitz.open()
+        for p in pages:
+            im = fitz.open(p)
+            r = im[0].rect
+            land = r.width > r.height
+            pg = out.new_page(width=842 if land else 595, height=595 if land else 842)
+            pg.insert_image(pg.rect, filename=p, keep_proportion=True)
+        tab = self.add_tab(fitz.open("pdf", out.tobytes(garbage=3, deflate=True)), None)
+        tab.display_name = "Sken.pdf"
+        tab.set_modified()
+        self.status(f"Skenirano {len(pages)} str. — spremi pomoću 'Spremi kao' (Ctrl+Shift+S).")
+
+    # ----------------------------------------------------------- Word / Excel / PowerPoint
+    def open_office_dialog(self):
+        f = filedialog.askopenfilenames(title="Odaberi Word, Excel ili PowerPoint datoteku",
+                                        filetypes=[("Office", "*.doc *.docx *.rtf *.odt *.xls *.xlsx *.ods *.csv "
+                                                              "*.ppt *.pptx *.odp")])
+        for p in f:
+            self.open_office(p)
+
+    def open_office(self, path):
+        self.status("Pretvaram u PDF... (može potrajati)")
+        self.root.config(cursor="watch")
+        self.root.update()
+        try:
+            pdf = office_u_pdf(path)
+        except Exception as ex:
+            messagebox.showerror(APP, f"Pretvorba nije uspjela:\n{ex}")
+            return
+        finally:
+            self.root.config(cursor="")
+        doc = fitz.open(pdf)
+        data = doc.tobytes()
+        doc.close()
+        tab = self.add_tab(fitz.open("pdf", data), None)
+        tab.display_name = os.path.splitext(os.path.basename(path))[0] + ".pdf"
+        self.update_tab_title(tab)
+        self.status("Pretvoreno u PDF — spremi pomoću 'Spremi kao' (Ctrl+Shift+S).")
+
+    # ----------------------------------------------------------- VODIČ
+    def load_guide(self):
+        if getattr(self, "_guide", None) is not None:
+            return self._guide
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        try:
+            with open(os.path.join(base, "vodic.json"), encoding="utf-8") as f:
+                self._guide = json.load(f)
+        except Exception:
+            self._guide = []
+        for e in self._guide:
+            e["_tok"] = set(norm_tokens(e.get("naslov", "") + " " + " ".join(e.get("kljucne", []))))
+            e["_txt"] = " ".join(norm_tokens(" ".join(e.get("kljucne", [])) + " " + e.get("naslov", "")))
+        return self._guide
+
+    GUMB_ZA = {"open_dialog": "open", "save": "save", "save_as": "save", "print_doc": "print",
+               "quick_print": "print", "send_email": "mail", "rotate_page": "rotate", "toggle_night": "night",
+               "presentation": "present", "do_search": "search", "zoom_step": "zoom", "fit": "zoom",
+               "signature_pad": "tool:sign", "page_step": "next", "goto_dialog": "next"}
+
+    def open_guide(self, query=""):
+        if getattr(self, "_guide_win", None) is not None and self._guide_win.winfo_exists():
+            self._guide_win.deiconify()
+            self._guide_win.lift()
+            self._guide_entry.focus_set()
+            return
+        entries = self.load_guide()
+        d = tk.Toplevel(self.root)
+        self._guide_win = d
+        d.title("Vodič — što želiš napraviti?")
+        d.configure(bg=BOJE["bg"])
+        d.geometry("820x520")
+        d.transient(self.root)
+        top = tk.Frame(d, bg=BOJE["bg"])
+        top.pack(fill="x", padx=12, pady=(12, 6))
+        tk.Label(top, text="Upiši što želiš napraviti, npr. \"spojiti dva pdf-a\" ili \"isprintat obostrano\":",
+                 bg=BOJE["bg"], fg=BOJE["fg"], font=("Segoe UI", 10)).pack(anchor="w")
+        qv = tk.StringVar(value=query)
+        ent = tk.Entry(top, textvariable=qv, font=("Segoe UI", 14), bg=BOJE["panel"], fg=BOJE["fg"],
+                       insertbackground=BOJE["fg"], relief="solid", bd=1)
+        ent.pack(fill="x", pady=(4, 0), ipady=4)
+        self._guide_entry = ent
+        body = tk.Frame(d, bg=BOJE["bg"])
+        body.pack(fill="both", expand=True, padx=12, pady=6)
+        lb = tk.Listbox(body, width=34, font=("Segoe UI", 10), bg=BOJE["panel"], fg=BOJE["fg"], bd=1,
+                        relief="solid", selectbackground=BOJE["sel"], selectforeground=BOJE["btn_fg"],
+                        activestyle="none", exportselection=False)
+        lb.pack(side="left", fill="y")
+        right = tk.Frame(body, bg=BOJE["bg"])
+        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        tx = tk.Text(right, wrap="word", font=("Segoe UI", 11), bg=BOJE["panel"], fg=BOJE["fg"], bd=1,
+                     relief="solid", padx=12, pady=10, height=14)
+        tx.pack(fill="both", expand=True)
+        tx.tag_configure("h", font=("Segoe UI", 14, "bold"))
+        tx.tag_configure("n", font=("Segoe UI", 11, "bold"), foreground=BOJE["accent"])
+        tx.tag_configure("tip", font=("Segoe UI", 10, "italic"), foreground=BOJE["muted"])
+        btns = tk.Frame(right, bg=BOJE["bg"])
+        btns.pack(fill="x", pady=(8, 0))
+        do_btn = tk.Button(btns, text="▶  Napravi umjesto mene", bg="#2fa35b", fg="#ffffff", relief="flat",
+                           font=("Segoe UI", 10, "bold"), padx=10, pady=4, activebackground="#258a4b",
+                           activeforeground="#ffffff", cursor="hand2")
+        do_btn.pack(side="left")
+        show_btn = tk.Button(btns, text="👉  Pokaži gdje je", bg=BOJE["accent"], fg=BOJE["btn_fg"], relief="flat",
+                             font=("Segoe UI", 10, "bold"), padx=10, pady=4, cursor="hand2")
+        show_btn.pack(side="left", padx=8)
+        tk.Button(btns, text="Zatvori", relief="flat", padx=10, pady=4, command=d.destroy).pack(side="right")
+        st = {"res": []}
+
+        def show(entry):
+            tx.configure(state="normal")
+            tx.delete("1.0", "end")
+            tx.insert("end", entry.get("naslov", "") + "\n\n", "h")
+            for i, k in enumerate(entry.get("koraci", []), 1):
+                tx.insert("end", f"{i}.  ", "n")
+                tx.insert("end", k + "\n\n")
+            if entry.get("savjet"):
+                tx.insert("end", "💡 " + entry["savjet"], "tip")
+            tx.configure(state="disabled")
+            ak = entry.get("akcija") or ""
+            do_btn.configure(state="normal" if ak else "disabled", command=lambda: self.guide_do(ak))
+            key = ak if ak.startswith("tool:") else self.GUMB_ZA.get(ak)
+            show_btn.configure(state="normal" if key and key in self.gumbi else "disabled",
+                               command=lambda: self.point_at(key))
+
+        def refresh(*_):
+            q = qv.get().strip()
+            res = guide_search(entries, q) if q else entries[:]
+            st["res"] = res
+            lb.delete(0, "end")
+            for e in res:
+                lb.insert("end", "  " + e.get("naslov", ""))
+            if res:
+                lb.selection_clear(0, "end")
+                lb.selection_set(0)
+                show(res[0])
+            else:
+                tx.configure(state="normal")
+                tx.delete("1.0", "end")
+                tx.insert("end", "Nisam našao odgovor.\n\n", "h")
+                tx.insert("end", "Probaj drugim riječima, npr. \"spojiti\", \"potpis\", \"lozinka\", \"smanjiti\", "
+                                 "\"obostrano\".")
+                tx.configure(state="disabled")
+                do_btn.configure(state="disabled")
+                show_btn.configure(state="disabled")
+
+        def pick(_=None):
+            s = lb.curselection()
+            if s and s[0] < len(st["res"]):
+                show(st["res"][s[0]])
+        lb.bind("<<ListboxSelect>>", pick)
+        qv.trace_add("write", refresh)
+        ent.bind("<Down>", lambda e: (lb.focus_set(), "break")[1])
+        ent.bind("<Return>", lambda e: (self.guide_do(st["res"][0].get("akcija", "")) if st["res"] and
+                                        st["res"][0].get("akcija") else None))
+        d.bind("<Escape>", lambda e: d.destroy())
+        refresh()
+        ent.focus_set()
+
+    def guide_do(self, ak):
+        if not ak:
+            return
+        if ak.startswith("tool:"):
+            self.tool.set(ak[5:])
+            self.tool_changed()
+            self.point_at(ak)
+            return
+        special = {"check_updates": lambda: self.check_updates(manual=True),
+                   "zoom_step": lambda: self.zoom_step(1.2), "move_page": lambda: self.move_page(1),
+                   "rotate_page": lambda: self.rotate_page(90), "page_step": lambda: self.page_step(1),
+                   "fit": lambda: self.fit("width"), "pick_color": lambda: self.pick_color("marker"),
+                   "do_search": lambda: (self.search_entry.focus_set(), self.point_at("search"))}
+        fn = special.get(ak) or getattr(self, ak, None)
+        if fn is None:
+            return
+        try:
+            fn()
+        except TypeError:
+            pass
+        except Exception as ex:
+            messagebox.showerror(APP, str(ex))
+
+    def point_at(self, key):
+        """Pokaži korisniku gumb: žuti oblačić koji trepće ispod njega."""
+        w = self.gumbi.get(key)
+        if w is None:
+            return
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.update_idletasks()
+            x = w.winfo_rootx() + w.winfo_width() // 2 - 40
+            y = w.winfo_rooty() + w.winfo_height() + 2
+        except Exception:
+            return
+        tip = tk.Toplevel(self.root)
+        tip.overrideredirect(True)
+        tip.attributes("-topmost", True)
+        tip.geometry(f"+{max(0, x)}+{y}")
+        lab = tk.Label(tip, text="  ▲  Ovdje!  ", bg="#ffd21f", fg="#1b2533", font=("Segoe UI", 12, "bold"),
+                       bd=2, relief="solid")
+        lab.pack()
+        st = {"n": 0}
+
+        def blink():
+            st["n"] += 1
+            if st["n"] > 8 or not tip.winfo_exists():
+                try:
+                    tip.destroy()
+                except Exception:
+                    pass
+                return
+            lab.configure(bg="#ffd21f" if st["n"] % 2 else "#ff7a1a")
+            tip.after(350, blink)
+        blink()
+
     # ----------------------------------------------------------- stil
     def style(self):
         s = ttk.Style()
@@ -1290,11 +2504,12 @@ class App:
         s.configure("TNotebook.Tab", background=B["panel"], foreground=B["muted"], padding=(12, 5))
         s.map("TNotebook.Tab", background=[("selected", B["panel2"])], foreground=[("selected", B["fg"])])
         s.configure("Tb.TButton", background=B["panel"], foreground=B["fg"], borderwidth=0,
-                    padding=(7, 4), font=("Segoe UI Symbol", 12))
+                    padding=(5, 2), font=("Segoe UI", 8))
         s.map("Tb.TButton", background=[("active", B["panel2"])])
         s.configure("Tool.TRadiobutton", background=B["panel"], foreground=B["fg"], indicatoron=0,
-                    padding=(7, 4), font=("Segoe UI Symbol", 12), borderwidth=0)
-        s.map("Tool.TRadiobutton", background=[("selected", B["accent"]), ("active", B["panel2"])])
+                    padding=(4, 2), font=("Segoe UI", 8), borderwidth=0)
+        s.map("Tool.TRadiobutton", background=[("selected", B["accent"]), ("active", B["panel2"])],
+              foreground=[("selected", B["btn_fg"])])
         s.layout("Tool.TRadiobutton", [("Radiobutton.padding", {"sticky": "nswe", "children": [
             ("Radiobutton.label", {"sticky": "nswe"})]})])
         s.configure("TEntry", fieldbackground=B["panel2"], foreground=B["fg"], insertcolor=B["fg"])
@@ -1318,12 +2533,16 @@ class App:
         self.recent_menu = tk.Menu(f, tearoff=0)
         f.add_cascade(label="Nedavne datoteke", menu=self.recent_menu)
         f.add_command(label="Novi prazni PDF", command=self.new_blank)
+        f.add_command(label="Skeniraj u PDF...", command=self.scan_to_pdf)
+        f.add_command(label="Otvori Word / Excel / PowerPoint kao PDF...", command=self.open_office_dialog)
         f.add_separator()
         f.add_command(label="Spremi", accelerator="Ctrl+S", command=self.save)
         f.add_command(label="Spremi kao...", accelerator="Ctrl+Shift+S", command=self.save_as)
         f.add_command(label="Spremi kopiju (izravnato — bilješke postaju dio stranice)...", command=self.save_flat)
         f.add_separator()
         f.add_command(label="Ispiši...", accelerator="Ctrl+P", command=self.print_doc)
+        f.add_command(label="Brzi ispis (zadnje postavke)", accelerator="Ctrl+Shift+P", command=self.quick_print)
+        f.add_command(label="Pošalji e-poštom...", command=self.send_email)
         f.add_command(label="Svojstva dokumenta...", accelerator="Ctrl+D", command=self.properties)
         f.add_command(label="Prikaži u mapi", command=self.show_in_folder)
         f.add_separator()
@@ -1351,6 +2570,12 @@ class App:
         v.add_separator()
         v.add_checkbutton(label="Noćni način (tamne stranice)", variable=self.night, command=self.toggle_night,
                           accelerator="Ctrl+N")
+        self.tema_var = tk.StringVar(value=self.cfg.get("tema", "Svijetla"))
+        tm = tk.Menu(v, tearoff=0)
+        for ime in TEME:
+            tm.add_radiobutton(label=ime, value=ime, variable=self.tema_var, command=lambda: self.choose_theme())
+        v.add_cascade(label="Tema (boje programa)", menu=tm)
+        v.add_checkbutton(label="Istakni polja obrasca", variable=self.show_forms, command=self.toggle_forms)
         v.add_command(label="Prikaži / sakrij bočnu traku", accelerator="F4", command=self.toggle_side)
         v.add_command(label="Prezentacija (cijeli zaslon)", accelerator="F5", command=self.presentation)
         v.add_command(label="Cijeli zaslon", accelerator="F11", command=self.fullscreen)
@@ -1374,6 +2599,8 @@ class App:
         p.add_command(label="Dodaj brojeve stranica", command=self.add_page_numbers)
         p.add_command(label="Dodaj vodeni žig...", command=self.add_watermark)
         p.add_command(label="Zacrni (redigiraj) odabrani tekst", command=self.redact_selection)
+        p.add_command(label="Obreži stranicu (povuci okvir)...", command=self.start_crop)
+        p.add_command(label="Dodaj memorandum / zaglavlje iz PDF-a...", command=self.add_letterhead)
         mb.add_cascade(label="Stranice", menu=p)
 
         t = tk.Menu(mb, tearoff=0)
@@ -1393,7 +2620,10 @@ class App:
         mb.add_cascade(label="Alati", menu=t)
 
         h = tk.Menu(mb, tearoff=0)
+        h.add_command(label="Vodič — kako nešto napraviti", accelerator="F1", command=self.open_guide)
+        h.add_separator()
         h.add_command(label="Prečaci tipkovnice", command=self.shortcuts)
+        h.add_command(label="Postavi Lađa PDF kao zadani program za PDF...", command=self.set_default_app)
         h.add_command(label="Provjeri nadogradnje...", command=lambda: self.check_updates(manual=True))
         h.add_command(label=f"O programu {APP}", command=lambda: messagebox.showinfo(
             APP, f"{APP}\nVerzija: {VERZIJA}\n\nČitač i uređivač PDF-a.\nNapravljeno u Pythonu (PyMuPDF + tkinter).\n\nBaćinska jezera, 2026."))
@@ -1403,82 +2633,116 @@ class App:
 
     # ----------------------------------------------------------- alatna traka
     def build_toolbar(self):
-        bar = ttk.Frame(self.root, style="Tool.TFrame", padding=(6, 4))
+        try:
+            scale = max(1.0, self.root.winfo_fpixels("1i") / 96)
+        except Exception:
+            scale = 1.0
+        self.ikone = Ikone(int(28 * scale))
+        self.gumbi = {}          # ključ -> widget (Vodič ih zna pokazati)
+        bar = ttk.Frame(self.root, style="Tool.TFrame", padding=(6, 3))
         bar.pack(fill="x")
 
-        def btn(parent, text, cmd, tip):
-            b = ttk.Button(parent, text=text, command=cmd, style="Tb.TButton", width=3)
+        def btn(parent, key, text, cmd, tip, icon=None, label=True):
+            img = self.ikone.get(icon or key)
+            if img is not None:
+                b = ttk.Button(parent, text=text if label else "", image=img, compound="top" if label else "image",
+                               command=cmd, style="Tb.TButton", width=0)
+            else:
+                b = ttk.Button(parent, text=text, command=cmd, style="Tb.TButton")
             b.pack(side="left", padx=1)
             Tooltip(b, tip)
+            self.gumbi[key] = b
             return b
 
-        def sep():
-            tk.Frame(bar, width=1, bg="#444b5c").pack(side="left", fill="y", padx=6, pady=3)
+        def sep(parent):
+            tk.Frame(parent, width=1, bg=BOJE["sep"]).pack(side="left", fill="y", padx=6, pady=3)
 
-        btn(bar, "📂", self.open_dialog, "Otvori (Ctrl+O)")
-        btn(bar, "💾", self.save, "Spremi (Ctrl+S)")
-        btn(bar, "🖨", self.print_doc, "Ispiši (Ctrl+P)")
-        sep()
-        btn(bar, "◀", lambda: self.page_step(-1), "Prethodna stranica")
+        btn(bar, "open", "Otvori", self.open_dialog, "Otvori PDF (Ctrl+O)")
+        btn(bar, "save", "Spremi", self.save, "Spremi (Ctrl+S)")
+        btn(bar, "print", "Ispiši", self.print_doc, "Ispiši (Ctrl+P), brzi ispis Ctrl+Shift+P")
+        btn(bar, "mail", "Pošalji", self.send_email, "Pošalji e-poštom (Outlook)")
+        sep(bar)
+        btn(bar, "prev", "Natrag", lambda: self.page_step(-1), "Prethodna stranica (←)")
+        pf = ttk.Frame(bar, style="Tool.TFrame")
+        pf.pack(side="left", padx=2)
         self.page_var = tk.StringVar(value="")
-        pe = ttk.Entry(bar, textvariable=self.page_var, width=5, justify="center")
-        pe.pack(side="left")
+        pe = ttk.Entry(pf, textvariable=self.page_var, width=5, justify="center")
+        pe.pack(side="top", pady=(6, 0))
         pe.bind("<Return>", self.page_entry)
-        self.page_total = ttk.Label(bar, text="/ 0", width=6)
-        self.page_total.pack(side="left", padx=(3, 0))
-        btn(bar, "▶", lambda: self.page_step(1), "Sljedeća stranica")
-        sep()
-        btn(bar, "−", lambda: self.zoom_step(1 / 1.2), "Smanji (Ctrl -)")
+        self.page_total = ttk.Label(pf, text="/ 0", style="Status.TLabel", anchor="center")
+        self.page_total.pack(side="top", fill="x")
+        btn(bar, "next", "Naprijed", lambda: self.page_step(1), "Sljedeća stranica (→)")
+        sep(bar)
+        btn(bar, "zoomout", "Smanji", lambda: self.zoom_step(1 / 1.2), "Smanji (Ctrl -)")
         self.zoom_var = tk.StringVar(value="100%")
-        zc = ttk.Combobox(bar, textvariable=self.zoom_var, width=11,
+        zc = ttk.Combobox(bar, textvariable=self.zoom_var, width=9,
                           values=["Širina", "Stranica", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%"])
         zc.pack(side="left")
         zc.bind("<<ComboboxSelected>>", self.zoom_combo)
         zc.bind("<Return>", self.zoom_combo)
-        btn(bar, "+", lambda: self.zoom_step(1.2), "Povećaj (Ctrl +)")
-        btn(bar, "↻", lambda: self.rotate_page(90), "Rotiraj stranicu (Ctrl+R)")
-        btn(bar, "☾", lambda: (self.night.set(not self.night.get()), self.toggle_night()), "Noćni način (Ctrl+N)")
-        btn(bar, "⛶", self.presentation, "Prezentacija (F5)")
-        bar2 = ttk.Frame(self.root, style="Tool.TFrame", padding=(6, 0, 6, 4))
-        bar2.pack(fill="x")
-        ttk.Label(bar2, text="Komentiranje:", style="Status.TLabel").pack(side="left", padx=(2, 6))
-        for key, icon, tip in ALATI:
-            rb = ttk.Radiobutton(bar2, text=icon, value=key, variable=self.tool, style="Tool.TRadiobutton",
-                                 width=2, command=self.tool_changed)
-            rb.pack(side="left", padx=1)
-            Tooltip(rb, tip)
-        tk.Frame(bar2, width=1, bg="#444b5c").pack(side="left", fill="y", padx=8, pady=3)
-        ttk.Label(bar2, text="Marker", style="Status.TLabel").pack(side="left")
-        self.color_btn = tk.Button(bar2, bg=hexcol(self.color), width=2, relief="flat", bd=0,
-                                   activebackground=hexcol(self.color), command=lambda: self.pick_color("marker"))
-        self.color_btn.pack(side="left", padx=(3, 8), ipady=3)
-        Tooltip(self.color_btn, "Boja markera / podcrtavanja (desni klik = brzi izbor)")
-        self.color_btn.bind("<Button-3>", lambda e: self.quick_color(e, "marker"))
-        ttk.Label(bar2, text="Olovka", style="Status.TLabel").pack(side="left")
-        self.pen_btn = tk.Button(bar2, bg=hexcol(self.pen_color), width=2, relief="flat", bd=0,
-                                 activebackground=hexcol(self.pen_color), command=lambda: self.pick_color("pen"))
-        self.pen_btn.pack(side="left", padx=(3, 8), ipady=3)
-        Tooltip(self.pen_btn, "Boja crteža, teksta i oblika (desni klik = brzi izbor)")
-        self.pen_btn.bind("<Button-3>", lambda e: self.quick_color(e, "pen"))
-        ttk.Label(bar2, text="Debljina", style="Status.TLabel").pack(side="left")
-        sp = ttk.Spinbox(bar2, from_=0.5, to=12, increment=0.5, textvariable=self.width, width=4)
-        sp.pack(side="left", padx=3)
-        Tooltip(sp, "Debljina linije / veličina teksta")
+        self.gumbi["zoom"] = zc
+        btn(bar, "zoomin", "Povećaj", lambda: self.zoom_step(1.2), "Povećaj (Ctrl +)")
+        sep(bar)
+        btn(bar, "rotate", "Okreni", lambda: self.rotate_page(90), "Okreni stranicu (Ctrl+R)")
+        btn(bar, "night", "Noćno", lambda: (self.night.set(not self.night.get()), self.toggle_night()),
+            "Noćni način — tamne stranice (Ctrl+N)")
+        btn(bar, "present", "Prezent.", self.presentation, "Prezentacija preko cijelog zaslona (F5)")
 
-        # pretraga desno
+        # vodič i pretraga desno
+        g_img = self.ikone.get("guide")
+        vb = tk.Button(bar, text=" Vodič ", image=g_img, compound="left" if g_img else "none",
+                       command=self.open_guide, bg="#2fa35b", fg="#ffffff", activebackground="#258a4b",
+                       activeforeground="#ffffff", relief="flat", font=("Segoe UI", 10, "bold"), padx=8, pady=4,
+                       cursor="hand2")
+        vb.pack(side="right", padx=(8, 2))
+        Tooltip(vb, "Ne znaš kako nešto napraviti? Upiši pitanje (F1)")
+        self.gumbi["guide"] = vb
         sf = ttk.Frame(bar, style="Tool.TFrame")
         sf.pack(side="right")
         self.search_var = tk.StringVar()
-        self.search_entry = ttk.Entry(sf, textvariable=self.search_var, width=22)
+        self.search_entry = ttk.Entry(sf, textvariable=self.search_var, width=20)
         self.search_entry.pack(side="left")
         self.search_entry.bind("<Return>", self.do_search)
         self.search_entry.bind("<Shift-Return>", lambda e: self.hit_step(-1))
         self.search_entry.bind("<Escape>", lambda e: self.clear_search())
-        btn(sf, "🔍", self.do_search, "Traži (Enter = sljedeći, Shift+Enter = prethodni)")
-        btn(sf, "⌃", lambda: self.hit_step(-1), "Prethodni pogodak")
-        btn(sf, "⌄", lambda: self.hit_step(1), "Sljedeći pogodak")
-        self.search_lbl = ttk.Label(sf, text="", width=8)
+        self.gumbi["search"] = self.search_entry
+        btn(sf, "search_btn", "Traži", self.do_search, "Traži u dokumentu (Ctrl+F, Enter = sljedeći)", icon="search")
+        btn(sf, "up", "", lambda: self.hit_step(-1), "Prethodni pogodak (Shift+F3)", label=False)
+        btn(sf, "down", "", lambda: self.hit_step(1), "Sljedeći pogodak (F3)", label=False)
+        self.search_lbl = ttk.Label(sf, text="", width=7)
         self.search_lbl.pack(side="left", padx=4)
+
+        bar2 = ttk.Frame(self.root, style="Tool.TFrame", padding=(6, 0, 6, 3))
+        bar2.pack(fill="x")
+        tk.Frame(self.root, height=1, bg=BOJE["sep"]).pack(fill="x")
+        for key, label, tip in ALATI:
+            img = self.ikone.get(key)
+            rb = ttk.Radiobutton(bar2, text=label, image=img if img else "", compound="top" if img else "text",
+                                 value=key, variable=self.tool, style="Tool.TRadiobutton",
+                                 command=self.tool_changed)
+            rb.pack(side="left", padx=1)
+            Tooltip(rb, tip)
+            self.gumbi["tool:" + key] = rb
+        sep(bar2)
+        cf = ttk.Frame(bar2, style="Tool.TFrame")
+        cf.pack(side="left")
+        ttk.Label(cf, text="Marker", style="Status.TLabel").grid(row=0, column=0, padx=3)
+        ttk.Label(cf, text="Olovka", style="Status.TLabel").grid(row=0, column=1, padx=3)
+        ttk.Label(cf, text="Debljina", style="Status.TLabel").grid(row=0, column=2, padx=3)
+        self.color_btn = tk.Button(cf, bg=hexcol(self.color), width=3, relief="flat", bd=1,
+                                   activebackground=hexcol(self.color), command=lambda: self.pick_color("marker"))
+        self.color_btn.grid(row=1, column=0, padx=3, ipady=2)
+        Tooltip(self.color_btn, "Boja markera / podcrtavanja (desni klik = brzi izbor)")
+        self.color_btn.bind("<Button-3>", lambda e: self.quick_color(e, "marker"))
+        self.pen_btn = tk.Button(cf, bg=hexcol(self.pen_color), width=3, relief="flat", bd=1,
+                                 activebackground=hexcol(self.pen_color), command=lambda: self.pick_color("pen"))
+        self.pen_btn.grid(row=1, column=1, padx=3, ipady=2)
+        Tooltip(self.pen_btn, "Boja crteža, teksta i oblika (desni klik = brzi izbor)")
+        self.pen_btn.bind("<Button-3>", lambda e: self.quick_color(e, "pen"))
+        sp = ttk.Spinbox(cf, from_=0.5, to=12, increment=0.5, textvariable=self.width, width=4)
+        sp.grid(row=1, column=2, padx=3)
+        Tooltip(sp, "Debljina linije / veličina teksta")
+        self.gumbi["color"] = self.color_btn
 
     def build_statusbar(self):
         sb = ttk.Frame(self.root, style="Tool.TFrame", padding=(8, 2))
@@ -1504,12 +2768,15 @@ class App:
         cv.create_rectangle(45, 15, 75, 50, fill="white", outline="#ccc")
         cv.create_text(60, 32, text="PDF", fill="#c0392b", font=("Segoe UI", 10, "bold"))
         cv.create_line(0, 78, 120, 78, fill="#2e8bc0", width=2, dash=(6, 4))
-        tk.Label(inner, text=APP, bg=BOJE["canvas"], fg="white", font=("Segoe UI", 26, "bold")).pack(pady=(8, 0))
+        tk.Label(inner, text=APP, bg=BOJE["canvas"], fg=BOJE["title"], font=("Segoe UI", 26, "bold")).pack(pady=(8, 0))
         tk.Label(inner, text="Otvori PDF (Ctrl+O) ili ga dovuci u prozor", bg=BOJE["canvas"],
                  fg=BOJE["muted"], font=("Segoe UI", 11)).pack(pady=(2, 14))
-        tk.Button(inner, text="  📂  Otvori datoteku  ", command=self.open_dialog, bg=BOJE["accent"], fg="white",
-                  relief="flat", font=("Segoe UI", 11, "bold"), activebackground="#2577a6", padx=10, pady=6,
+        tk.Button(inner, text="  Otvori datoteku  ", command=self.open_dialog, bg=BOJE["accent"], fg=BOJE["btn_fg"],
+                  relief="flat", font=("Segoe UI", 11, "bold"), activebackground=BOJE["sel"], padx=10, pady=6,
                   cursor="hand2").pack()
+        tk.Button(inner, text="  Ne znaš kako nešto napraviti? Otvori Vodič (F1)  ", command=lambda: self.open_guide(),
+                  bg="#2fa35b", fg="#ffffff", relief="flat", font=("Segoe UI", 10), activebackground="#258a4b",
+                  padx=10, pady=4, cursor="hand2").pack(pady=(8, 0))
         self.wel_recent = tk.Frame(inner, bg=BOJE["canvas"])
         self.wel_recent.pack(pady=16)
         self.fill_welcome_recent()
@@ -1522,7 +2789,7 @@ class App:
             tk.Label(self.wel_recent, text="Nedavno otvoreno", bg=BOJE["canvas"], fg=BOJE["muted"],
                      font=("Segoe UI", 9, "bold")).pack(anchor="w")
         for r in rec:
-            l = tk.Label(self.wel_recent, text="📄  " + os.path.basename(r), bg=BOJE["canvas"], fg="#cfe6ff",
+            l = tk.Label(self.wel_recent, text="📄  " + os.path.basename(r), bg=BOJE["canvas"], fg=BOJE["link"],
                          font=("Segoe UI", 10), cursor="hand2")
             l.pack(anchor="w")
             l.bind("<Button-1>", lambda e, p=r: self.open_file(p))
@@ -1544,7 +2811,7 @@ class App:
         LETTERS = {
             "o": (self.open_dialog, None, True),
             "s": (self.save, self.save_as, True),
-            "p": (self.print_doc, None, True),
+            "p": (self.print_doc, self.quick_print, True),
             "w": (self.close_tab, None, True),
             "q": (self.quit, None, True),
             "f": (lambda: (self.search_entry.focus_set(), self.search_entry.select_range(0, "end")), None, True),
@@ -1574,6 +2841,7 @@ class App:
                  ("<Control-minus>", lambda: self.zoom_step(1 / 1.2), False),
                  ("<Control-0>", lambda: self.zoom_to(1.0), False),
                  ("<Control-1>", lambda: self.fit("width"), False), ("<Control-2>", lambda: self.fit("page"), False),
+                 ("<F1>", self.open_guide, True),
                  ("<F4>", self.toggle_side, True), ("<F5>", self.presentation, True),
                  ("<F11>", self.fullscreen, True),
                  ("<Control-Tab>", lambda: self.cycle_tab(1), True),
@@ -1686,7 +2954,7 @@ class App:
         d.configure(bg=BOJE["bg"])
         d.transient(self.root)
         tk.Label(d, text=prompt, bg=BOJE["bg"], fg=BOJE["fg"]).pack(anchor="w", padx=10, pady=(10, 2))
-        tx = tk.Text(d, width=50, height=8, bg=BOJE["panel2"], fg=BOJE["fg"], insertbackground="white",
+        tx = tk.Text(d, width=50, height=8, bg=BOJE["panel2"], fg=BOJE["fg"], insertbackground=BOJE["fg"],
                      font=("Segoe UI", 10), wrap="word")
         tx.pack(padx=10, fill="both", expand=True)
         tx.insert("1.0", initial)
@@ -1697,7 +2965,7 @@ class App:
             d.destroy()
         bf = tk.Frame(d, bg=BOJE["bg"])
         bf.pack(fill="x", pady=8)
-        tk.Button(bf, text="U redu (Ctrl+Enter)", command=ok, bg=BOJE["accent"], fg="white", relief="flat",
+        tk.Button(bf, text="U redu (Ctrl+Enter)", command=ok, bg=BOJE["accent"], fg=BOJE["btn_fg"], relief="flat",
                   padx=10).pack(side="right", padx=10)
         tk.Button(bf, text="Odustani", command=d.destroy, relief="flat", padx=10).pack(side="right")
         d.bind("<Control-Return>", ok)
@@ -1734,14 +3002,20 @@ class App:
         files = filedialog.askopenfilenames(
             title="Otvori dokument",
             initialdir=self.cfg.get("lastdir", os.path.expanduser("~")),
-            filetypes=[("PDF i dokumenti", "*.pdf *.xps *.oxps *.epub *.cbz *.fb2 *.mobi *.svg"),
+            filetypes=[("PDF i dokumenti", "*.pdf *.xps *.oxps *.epub *.cbz *.fb2 *.mobi *.svg *.doc *.docx *.rtf "
+                                               "*.odt *.xls *.xlsx *.ods *.ppt *.pptx *.odp"),
                        ("PDF", "*.pdf"), ("Slike", "*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.gif *.webp"),
                        ("Sve datoteke", "*.*")])
         for f in files:
             self.open_file(f)
 
+    OFFICE_EXT = (".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".odp")
+
     def open_file(self, path):
         path = os.path.abspath(path)
+        if os.path.splitext(path)[1].lower() in self.OFFICE_EXT:
+            self.open_office(path)
+            return
         for t in self.tabs:
             if t.path and os.path.normcase(t.path) == os.path.normcase(path):
                 self.nb.select(t.frame)
@@ -1781,6 +3055,11 @@ class App:
                 return
         tab = self.add_tab(doc, real_path)
         tab.password = pw if doc.is_pdf else None
+        if real_path is None:
+            tab.display_name = os.path.splitext(os.path.basename(path))[0] + ".pdf"
+            self.update_tab_title(tab)
+        if doc.is_form_pdf:
+            self.status("📝 Ovaj dokument ima obrazac: klikni na plavo polje (alat Ruka) i upiši. Tab = iduće polje.")
         if real_path:
             self.add_recent(real_path)
             last = self.cfg.get("lastpage", {}).get(real_path)
@@ -1894,6 +3173,7 @@ class App:
         return True
 
     def quit(self):
+        self.cfg["otvoreno"] = [t.path for t in self.tabs if t.path]
         for t in list(self.tabs):
             if not self.close_tab(t):
                 return
@@ -1989,7 +3269,7 @@ class App:
         t = t or self.need()
         if not t:
             return False
-        init = os.path.basename(t.path) if t.path else "dokument.pdf"
+        init = os.path.basename(t.path) if t.path else (t.display_name or "dokument.pdf")
         path = filedialog.asksaveasfilename(defaultextension=".pdf", initialfile=init,
                                             initialdir=os.path.dirname(t.path) if t.path else self.cfg.get("lastdir"),
                                             filetypes=[("PDF", "*.pdf")])
@@ -2109,6 +3389,7 @@ class App:
 
     def tool_changed(self):
         names = {k: tip.split(" — ")[0] for k, _, tip in ALATI}
+        names["crop"] = "Obrezivanje — povuci okvir"
         m = self.tool.get()
         self.status("Alat: " + names.get(m, m))
         if m == "stamp":
@@ -2283,7 +3564,7 @@ class App:
 
         bf = tk.Frame(d, bg=BOJE["bg"])
         bf.pack(fill="x", pady=8, padx=10)
-        tk.Button(bf, text="Spremi potpis", command=ok, bg=BOJE["accent"], fg="white", relief="flat",
+        tk.Button(bf, text="Spremi potpis", command=ok, bg=BOJE["accent"], fg=BOJE["btn_fg"], relief="flat",
                   padx=10).pack(side="right")
         tk.Button(bf, text="Očisti", command=clear, relief="flat", padx=10).pack(side="right", padx=6)
         d.grab_set()
@@ -2576,7 +3857,7 @@ class App:
         tk.Button(bf, text="▲ Gore", command=lambda: mv(-1), width=10).pack(pady=2)
         tk.Button(bf, text="▼ Dolje", command=lambda: mv(1), width=10).pack(pady=2)
         tk.Button(bf, text="✕ Makni", command=rm, width=10).pack(pady=2)
-        tk.Button(bf, text="Spoji ✔", command=ok, width=10, bg=BOJE["accent"], fg="white").pack(side="bottom", pady=2)
+        tk.Button(bf, text="Spoji ✔", command=ok, width=10, bg=BOJE["accent"], fg=BOJE["btn_fg"]).pack(side="bottom", pady=2)
         d.grab_set()
         self.root.wait_window(d)
         return res["v"]
@@ -2815,7 +4096,7 @@ class App:
             except Exception as ex:
                 messagebox.showerror(APP, str(ex))
             d.destroy()
-        tk.Button(d, text="Spremi", command=ok, bg=BOJE["accent"], fg="white", relief="flat", padx=12).grid(
+        tk.Button(d, text="Spremi", command=ok, bg=BOJE["accent"], fg=BOJE["btn_fg"], relief="flat", padx=12).grid(
             row=len(fields) + 1, column=1, sticky="e", padx=8, pady=8)
 
     def print_doc(self):
@@ -3030,7 +4311,7 @@ class App:
 
         bf = tk.Frame(d, bg=BOJE["bg"])
         bf.pack(fill="x", padx=16, pady=(0, 14))
-        ok_btn = tk.Button(bf, text="  🖨  Ispiši  ", command=go, bg=BOJE["accent"], fg="white", relief="flat",
+        ok_btn = tk.Button(bf, text="  🖨  Ispiši  ", command=go, bg=BOJE["accent"], fg=BOJE["btn_fg"], relief="flat",
                            font=("Segoe UI", 10, "bold"), padx=10, pady=4)
         ok_btn.pack(side="right")
         cancel_btn = tk.Button(bf, text="Odustani", command=d.destroy, relief="flat", padx=10, pady=4)
@@ -3267,6 +4548,13 @@ def samotest(out):
         pix = p.get_pixmap(dpi=50)
         r = tk.Tk()
         tk.PhotoImage(master=r, data=pix.tobytes("ppm"))
+        ik = Ikone(24)
+        if ik.get("open") is None or ik.get("guide") is None:
+            raise RuntimeError("ikone se ne mogu nacrtati (PIL.ImageTk?)")
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base, "vodic.json"), encoding="utf-8") as f:
+            if len(json.load(f)) < 20:
+                raise RuntimeError("vodic.json je prazan")
         r.destroy()
         if sys.platform.startswith("win"):
             import win32print, win32ui, win32gui, win32con  # noqa: F401,E401

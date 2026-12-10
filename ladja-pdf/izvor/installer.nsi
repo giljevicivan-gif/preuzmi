@@ -66,6 +66,11 @@ Section "Instaliraj"
   WriteRegStr HKCU "Software\Classes\Applications\LadjaPDF.exe" "FriendlyAppName" "${APPNAME}"
   WriteRegStr HKCU "Software\Classes\Applications\LadjaPDF.exe\SupportedTypes" ".pdf" ""
   WriteRegStr HKCU "Software\Classes\Applications\LadjaPDF.exe\shell\open\command" "" '"$INSTDIR\LadjaPDF.exe" "%1"'
+  ; da se Lađa PDF pojavi u Postavke -> Zadane aplikacije
+  WriteRegStr HKCU "Software\LadjaPDF\Capabilities" "ApplicationName" "${APPNAME}"
+  WriteRegStr HKCU "Software\LadjaPDF\Capabilities" "ApplicationDescription" "Čitač i uređivač PDF-a"
+  WriteRegStr HKCU "Software\LadjaPDF\Capabilities\FileAssociations" ".pdf" "LadjaPDF.Dokument"
+  WriteRegStr HKCU "Software\RegisteredApplications" "LadjaPDF" "Software\LadjaPDF\Capabilities"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   ; tiha instalacija = automatska nadogradnja iz programa -> ponovno pokreni program
@@ -83,5 +88,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\Classes\LadjaPDF.Dokument"
   DeleteRegValue HKCU "Software\Classes\.pdf\OpenWithProgids" "LadjaPDF.Dokument"
   DeleteRegKey HKCU "Software\Classes\Applications\LadjaPDF.exe"
+  DeleteRegKey HKCU "Software\LadjaPDF"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "LadjaPDF"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd

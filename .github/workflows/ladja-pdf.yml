@@ -48,7 +48,7 @@ jobs:
         working-directory: ladja-pdf/izvor
         run: |
           python -m py_compile LadjaPDF.py
-          pyinstaller --noconfirm --clean --windowed --name LadjaPDF --icon ladja.ico --add-data "ladja.ico;." --hidden-import win32print --hidden-import win32ui --hidden-import win32gui --hidden-import win32con --hidden-import PIL.ImageWin LadjaPDF.py
+          pyinstaller --noconfirm --clean --windowed --name LadjaPDF --icon ladja.ico --add-data "ladja.ico;." --add-data "vodic.json;." --hidden-import win32com.client --hidden-import pythoncom --hidden-import PIL.ImageTk --hidden-import win32print --hidden-import win32ui --hidden-import win32gui --hidden-import win32con --hidden-import PIL.ImageWin LadjaPDF.py
           if (-not (Test-Path dist/LadjaPDF/LadjaPDF.exe)) { throw "Nema exe" }
 
       - name: Samotest izgradenog programa
