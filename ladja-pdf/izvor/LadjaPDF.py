@@ -312,6 +312,28 @@ def office_u_pdf(path):
     raise RuntimeError("Za pretvorbu treba instaliran Microsoft Office ili LibreOffice.\n\n" + "\n".join(errors[:2]))
 
 
+def centriraj(win, parent=None):
+    """Postavi prozor na sredinu roditelja (ili ekrana)."""
+    try:
+        win.update_idletasks()
+        w, h = win.winfo_width(), win.winfo_height()
+        if w <= 1 or h <= 1:
+            win.update()                     # prozor još nije prikazan -> neka se složi pa izmjeri
+            w, h = win.winfo_width(), win.winfo_height()
+        if w <= 1 or h <= 1:
+            w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        if parent is not None and parent.winfo_viewable():
+            px, py, pw, ph = parent.winfo_rootx(), parent.winfo_rooty(), parent.winfo_width(), parent.winfo_height()
+        else:
+            px, py, pw, ph = 0, 0, sw, sh
+        x = min(max(0, px + (pw - w) // 2), max(0, sw - w))
+        y = min(max(0, py + (ph - h) // 3), max(0, sh - h - 40))
+        win.geometry(f"+{x}+{y}")
+    except Exception:
+        pass
+
+
 def hexcol(rgb):
     return "#%02x%02x%02x" % tuple(int(c * 255) for c in rgb)
 
@@ -1745,7 +1767,17 @@ class App:
         self.color = tuple(self.cfg.get("boja", OZNAKE_BOJE["Žuta"]))
         self.pen_color = tuple(self.cfg.get("olovka", OZNAKE_BOJE["Crvena"]))
         root.title(APP)
-        root.geometry(self.cfg.get("geom", "1280x820"))
+        # glavni prozor uvijek na sredini ekrana (veličina se pamti)
+        m = re.match(r"(\d+)x(\d+)", self.cfg.get("geom", "1280x820"))
+        w, h = (int(m.group(1)), int(m.group(2))) if m else (1280, 820)
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        w, h = max(800, min(w, sw - 40)), max(500, min(h, sh - 90))
+        root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - 25)}")
+        if self.cfg.get("maks"):
+            try:
+                root.after(50, lambda: root.state("zoomed"))
+            except Exception:
+                pass
         root.minsize(800, 500)
         root.configure(bg=BOJE["bg"])
         postavi_temu(self.cfg.get("tema", "Svijetla"))
@@ -1856,7 +1888,7 @@ class App:
                     APP, f"Otvoreno je još {self._count_instances() - 1} prozor(a) Lađa PDF-a.\n\n"
                          f"Spremi i zatvori ih, pa klikni Ponovi."):
                 return
-        w = tk.Toplevel(self.root)
+        w = self.prozor()
         w.title("Nadogradnja")
         w.transient(self.root)
         w.resizable(False, False)
@@ -1921,7 +1953,7 @@ class App:
                 shutil.rmtree(tmp, ignore_errors=True)
                 return
         dst = os.path.dirname(os.path.abspath(sys.executable))
-        self.cfg["geom"] = self.root.geometry()
+        self._save_geom()
         self.cfg["boja"] = list(self.color)
         self.cfg["olovka"] = list(self.pen_color)
         save_cfg(self.cfg)
@@ -1932,6 +1964,22 @@ class App:
             messagebox.showerror(APP, f"Ne mogu pokrenuti nadogradnju:\n{ex}")
             return
         self.root.destroy()
+
+    def prozor(self):
+        """Novi dijaloški prozor koji se otvara na sredini programa."""
+        d = tk.Toplevel(self.root)
+        d.geometry("+-3000+-3000")          # izvan ekrana dok se ne složi sadržaj, pa na sredinu
+        d.after(40, lambda: centriraj(d, self.root))   # nakon što Tk primijeni veličinu prozora
+        return d
+
+    def _save_geom(self):
+        try:
+            maks = self.root.state() == "zoomed"
+        except Exception:
+            maks = False
+        self.cfg["maks"] = maks
+        if not maks:
+            self._save_geom()
 
     # ----------------------------------------------------------- tema / ponovno pokretanje
     def choose_theme(self):
@@ -1949,7 +1997,7 @@ class App:
         for t in list(self.tabs):
             if not self.close_tab(t):
                 return
-        self.cfg["geom"] = self.root.geometry()
+        self._save_geom()
         self.cfg["boja"] = list(self.color)
         self.cfg["olovka"] = list(self.pen_color)
         save_cfg(self.cfg)
@@ -2201,7 +2249,7 @@ class App:
         t.fill_attachments()
 
     def show_text(self, title, txt):
-        d = tk.Toplevel(self.root)
+        d = self.prozor()
         d.title(title)
         d.configure(bg=BOJE["bg"])
         tx = tk.Text(d, width=80, height=28, bg=BOJE["panel"], fg=BOJE["fg"], font=("Consolas", 10), wrap="word")
@@ -2338,7 +2386,7 @@ class App:
             self._guide_entry.focus_set()
             return
         entries = self.load_guide()
-        d = tk.Toplevel(self.root)
+        d = self.prozor()
         self._guide_win = d
         d.title("Vodič — što želiš napraviti?")
         d.configure(bg=BOJE["bg"])
@@ -2949,7 +2997,7 @@ class App:
 
     def ask_multiline(self, title, prompt, initial=""):
         res = {"v": None}
-        d = tk.Toplevel(self.root)
+        d = self.prozor()
         d.title(title)
         d.configure(bg=BOJE["bg"])
         d.transient(self.root)
@@ -2976,7 +3024,7 @@ class App:
 
     def ask_choice(self, title, values, current=None):
         res = {"v": None}
-        d = tk.Toplevel(self.root)
+        d = self.prozor()
         d.title(title)
         d.transient(self.root)
         lb = tk.Listbox(d, width=40, height=min(12, max(3, len(values))), font=("Segoe UI", 10))
@@ -3177,7 +3225,7 @@ class App:
         for t in list(self.tabs):
             if not self.close_tab(t):
                 return
-        self.cfg["geom"] = self.root.geometry()
+        self._save_geom()
         self.cfg["boja"] = list(self.color)
         self.cfg["olovka"] = list(self.pen_color)
         save_cfg(self.cfg)
@@ -3510,7 +3558,7 @@ class App:
 
     # ----------------------------------------------------------- potpis
     def signature_pad(self):
-        d = tk.Toplevel(self.root)
+        d = self.prozor()
         d.title("Nacrtaj svoj potpis")
         d.transient(self.root)
         d.configure(bg=BOJE["bg"])
@@ -3824,7 +3872,7 @@ class App:
 
     def order_dialog(self, files):
         res = {"v": None}
-        d = tk.Toplevel(self.root)
+        d = self.prozor()
         d.title("Redoslijed datoteka")
         d.transient(self.root)
         lb = tk.Listbox(d, width=70, height=min(15, len(files) + 2), font=("Segoe UI", 10))
@@ -4063,7 +4111,7 @@ class App:
         if not t:
             return
         md = dict(t.doc.metadata or {})
-        d = tk.Toplevel(self.root)
+        d = self.prozor()
         d.title("Svojstva dokumenta")
         d.transient(self.root)
         d.configure(bg=BOJE["bg"])
@@ -4141,7 +4189,7 @@ class App:
             self._devmodes = {}
         n = t.doc.page_count
 
-        d = tk.Toplevel(self.root)
+        d = self.prozor()
         d.title("Ispis")
         d.transient(self.root)
         d.resizable(False, False)
