@@ -19,6 +19,12 @@ a.dl{background:var(--ok)}
 .pkg b{font-size:19px}
 #msg{min-height:24px;margin-top:12px;color:var(--muted)}
 #msg.err{color:var(--err)}
+.brzo{margin-top:22px;padding-top:16px;border-top:1px solid var(--line);font-size:15px;color:var(--muted)}
+.brzo .adr{font-size:17px;font-weight:600;color:var(--text);word-break:break-all}
+.brzo .qr{float:right;margin:0 0 8px 12px;background:#fff;padding:4px;border-radius:6px;line-height:0}
+.brzo code{display:block;margin-top:6px;padding:8px;border-radius:8px;background:var(--bg);border:1px solid var(--line);color:var(--text);font-size:14px;word-break:break-all;user-select:all}
+.brzo button{font-size:15px;padding:8px;margin-top:6px}
+.brzo::after{content:"";display:block;clear:both}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -31,6 +37,14 @@ a.dl{background:var(--ok)}
 </div>
 <div id="list" hidden></div>
 <div id="msg"></div>
+<div class="brzo" id="brzo">
+<div class="qr"><svg xmlns="http://www.w3.org/2000/svg" width="148" height="148" role="img" aria-label="QR kod adrese stranice" class="segno"><g transform="scale(4)"><path fill="#fff" d="M0 0h37v37h-37z"/><path class="qrline" stroke="#000" d="M2 2.5h7m1 0h2m2 0h3m1 0h1m1 0h1m2 0h1m4 0h7m-33 1h1m5 0h1m1 0h2m5 0h1m1 0h1m2 0h2m4 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m1 0h2m1 0h1m2 0h2m1 0h2m4 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m2 0h2m1 0h1m1 0h2m3 0h3m4 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m4 0h1m4 0h1m1 0h1m2 0h1m1 0h1m2 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m2 0h1m1 0h1m1 0h1m3 0h1m3 0h2m1 0h1m1 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-23 1h3m1 0h3m7 0h1m-24 1h1m4 0h3m2 0h1m1 0h2m1 0h2m4 0h1m1 0h2m5 0h2m-32 1h2m6 0h3m1 0h1m1 0h2m1 0h3m1 0h2m4 0h3m-30 1h2m2 0h2m1 0h1m5 0h2m2 0h1m2 0h2m1 0h1m3 0h1m1 0h2m-29 1h2m2 0h2m3 0h3m4 0h2m1 0h3m1 0h5m1 0h1m-33 1h2m2 0h1m1 0h4m1 0h3m1 0h1m1 0h2m1 0h1m4 0h3m-28 1h3m4 0h5m1 0h2m2 0h1m3 0h3m2 0h2m1 0h4m-32 1h1m1 0h1m2 0h3m2 0h3m2 0h3m1 0h2m3 0h2m2 0h1m1 0h1m-32 1h1m3 0h1m3 0h2m1 0h1m1 0h1m2 0h2m1 0h1m3 0h1m1 0h1m1 0h4m1 0h1m-33 1h3m2 0h3m2 0h1m3 0h1m3 0h2m2 0h4m1 0h2m3 0h1m-32 1h1m1 0h1m6 0h2m4 0h1m1 0h3m2 0h1m2 0h1m2 0h2m1 0h1m-33 1h1m2 0h1m1 0h5m1 0h1m2 0h2m1 0h1m1 0h1m1 0h1m1 0h2m2 0h1m1 0h4m-33 1h1m1 0h4m4 0h1m1 0h1m1 0h2m6 0h1m3 0h1m1 0h3m1 0h1m-33 1h1m1 0h6m7 0h1m6 0h4m2 0h2m1 0h1m-32 1h3m1 0h1m3 0h2m1 0h1m4 0h1m1 0h3m2 0h2m2 0h2m-29 1h1m1 0h2m2 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m3 0h1m4 0h1m1 0h1m1 0h3m-32 1h1m3 0h2m3 0h2m1 0h1m2 0h3m4 0h2m1 0h2m1 0h5m-33 1h2m2 0h1m1 0h2m1 0h2m1 0h4m1 0h1m2 0h1m3 0h5m2 0h1m-24 1h1m1 0h1m5 0h1m1 0h4m2 0h1m3 0h1m1 0h1m1 0h1m-33 1h7m1 0h1m4 0h1m2 0h3m4 0h2m1 0h1m1 0h1m1 0h2m-32 1h1m5 0h1m2 0h1m9 0h1m2 0h3m3 0h5m-33 1h1m1 0h3m1 0h1m2 0h3m1 0h2m7 0h1m1 0h6m2 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m3 0h2m1 0h2m1 0h3m1 0h3m1 0h4m1 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m3 0h1m2 0h4m1 0h3m1 0h1m1 0h6m-33 1h1m5 0h1m1 0h3m1 0h3m5 0h1m1 0h1m3 0h5m-31 1h7m4 0h1m1 0h1m1 0h2m2 0h2m1 0h4m1 0h1m3 0h1"/></g></svg></div>
+<div>Adresa (ili skeniraj QR):</div>
+<div class="adr">giljevicivan-gif.github.io/preuzmi</div>
+<div style="margin-top:10px">Skeniranje na novom računalu: <b>Win+R</b>, zalijepi ili upiši, Enter, pa lozinka:</div>
+<code id="cmd">powershell irm giljevicivan-gif.github.io/preuzmi/s.txt|iex</code>
+<button id="kopiraj" type="button">Kopiraj naredbu</button>
+</div>
 </div></main>
 <script>
 const $=id=>document.getElementById(id),pw=$('pw'),msg=$('msg');
@@ -76,6 +90,7 @@ async function unlock(){
   L.hidden=false;say('Odaberi što želiš preuzeti. ZIP raspakiraj (desni klik → Extract All) i pokreni.');
 }
 $('go').onclick=unlock;
+$('kopiraj').onclick=async()=>{try{await navigator.clipboard.writeText($('cmd').textContent);$('kopiraj').textContent='Kopirano';}catch(e){$('kopiraj').textContent='Označi i kopiraj ručno';}};
 pw.addEventListener('keydown',e=>{if(e.key==='Enter')unlock();});
 </script>
 </body>
