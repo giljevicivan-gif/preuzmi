@@ -107,8 +107,24 @@ def redak_profila(p):
     return pocetak(p) + kodiraj(SLOVA, p) + b"\x1bt\x00\x1bR\x00"
 
 
-def kraj(b):
-    return bytes(b) + b"\n" * 5 + b"\x1dV\x42\x00"
+REZANJE = {"djelomicno": ("Djelomično", b"\x1dV\x42\x00"), "potpuno": ("Potpuno", b"\x1dV\x41\x00"),
+           "nema": ("Nema rezača", b"")}
+LADICA = {"pin2": ("Pin 2 (najčešće)", b"\x1bp\x00\x19\xfa"), "pin5": ("Pin 5", b"\x1bp\x01\x19\xfa"),
+          "nema": ("Nema ladice", b"")}
+
+
+def kraj(b, p=None):
+    rez = REZANJE.get((p or {}).get("rezanje", "djelomicno"), REZANJE["djelomicno"])[1]
+    return bytes(b) + b"\n" * 5 + rez
+
+
+def listic_rezanje(p):
+    return kraj(b"\x1b@TEST REZANJA\n" + REZANJE.get(p.get("rezanje", "djelomicno"))[0].encode("ascii", "replace")
+                + b"\n", p)
+
+
+def listic_ladica(p):
+    return b"\x1b@" + LADICA.get(p.get("ladica", "pin2"), LADICA["pin2"])[1]
 
 
 def listic_profili(profili, sirina=42):
@@ -161,10 +177,13 @@ def listic_racun(p, sirina):
         b += kodiraj(red(f"  {kol} x {cij:.2f}".replace(".", ","), f"{kol * cij:.2f}".replace(".", ",")), p) + b"\n"
     b += b"-" * sirina + b"\n"
     ukupno = f"{2 * 1.40 + 2.10 + 3 * 0.90:.2f}".replace(".", ",")
-    b += b"\x1bE\x01\x1d!\x11" + kodiraj(red("UKUPNO", ukupno + " EUR", sirina // 2), p) + b"\x1d!\x00\x1bE\x00\n"
+    if p.get("veliki", True):
+        b += b"\x1bE\x01\x1d!\x11" + kodiraj(red("UKUPNO", ukupno + " EUR", sirina // 2), p) + b"\x1d!\x00\x1bE\x00\n"
+    else:
+        b += b"\x1bE\x01" + kodiraj(red("UKUPNO", ukupno + " EUR"), p) + b"\x1bE\x00\n"
     b += b"-" * sirina + b"\n" + kodiraj("Način plaćanja: Kartice", p) + b"\n"
     b += b"\x1ba\x01" + kodiraj("HVALA NA POVJERENJU", p) + b"\x1ba\x00\n"
-    return kraj(b + b"\x1bt\x00\x1bR\x00")
+    return kraj(b + b"\x1bt\x00\x1bR\x00", p)
 
 
 def slika():
@@ -234,7 +253,7 @@ class Program:
     def __init__(self, root):
         self.root = root
         root.title(f"{APP}  {VERZIJA}")
-        root.geometry("620x560")
+        root.geometry("680x760")
         self.profili, izvor = ucitaj_profile()
         f = ttk.Frame(root, padding=14)
         f.pack(fill="both", expand=True)
@@ -281,8 +300,32 @@ class Program:
         self.sirina.set(42)
         self.sirina.pack(side="left")
         ttk.Button(r, text="Provjeri ovu postavku", command=self.provjeri).pack(side="left", padx=6)
-        ttk.Button(r, text="Spremi kao profil", command=self.spremi).pack(side="left", padx=(0, 6))
-        ttk.Button(r, text="Probni račun", command=self.racun).pack(side="left")
+
+        ttk.Label(f, text="4. Ostalo za ovaj pisač", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        r = ttk.Frame(f)
+        r.pack(fill="x", pady=(2, 4))
+        ttk.Label(r, text="Klijent:").pack(side="left")
+        self.klijent = ttk.Entry(r)
+        self.klijent.pack(side="left", fill="x", expand=True)
+        r = ttk.Frame(f)
+        r.pack(fill="x", pady=(0, 4))
+        ttk.Label(r, text="Rezanje:").pack(side="left")
+        self.rezanje = ttk.Combobox(r, width=14, state="readonly", values=[v[0] for v in REZANJE.values()])
+        self.rezanje.current(0)
+        self.rezanje.pack(side="left")
+        ttk.Button(r, text="Test rezanja", command=lambda: self.ispis(listic_rezanje(self.profil()))).pack(
+            side="left", padx=(4, 14))
+        ttk.Label(r, text="Ladica:").pack(side="left")
+        self.ladica = ttk.Combobox(r, width=16, state="readonly", values=[v[0] for v in LADICA.values()])
+        self.ladica.current(0)
+        self.ladica.pack(side="left")
+        ttk.Button(r, text="Otvori ladicu", command=self.test_ladice).pack(side="left", padx=4)
+        r = ttk.Frame(f)
+        r.pack(fill="x", pady=(0, 10))
+        self.veliki = tk.BooleanVar(value=True)
+        ttk.Checkbutton(r, text="Veliki ispis (UKUPNO) radi", variable=self.veliki).pack(side="left")
+        ttk.Button(r, text="Probni račun", command=self.racun).pack(side="left", padx=6)
+        ttk.Button(r, text="Spremi kao profil", command=self.spremi).pack(side="left")
 
         ttk.Label(f, text="Rezultat za Kasu", font=("Segoe UI", 11, "bold")).pack(anchor="w")
         self.rez = tk.Text(f, height=8, wrap="word", font=("Consolas", 10))
@@ -292,6 +335,7 @@ class Program:
         ttk.Button(r, text="Kopiraj rezultat", command=self.kopiraj).pack(side="left")
         ttk.Button(r, text="Provjeri nadogradnje", command=lambda: self.nadogradnje(True)).pack(side="right")
 
+        self.trenutni = None
         self.napuni_profile()
         self.osvjezi()
         root.after(3000, self.nadogradnje)
@@ -345,14 +389,34 @@ class Program:
                     "sirina": self.int_sirina()}
         return {"naziv": f"ESC t {n} + {kod}", "esc_t": n, "kodiranje": kod, "sirina": self.int_sirina()}
 
+    def profil(self):
+        """Zadnji prikazani profil (ili ručna postavka) + postavke iz dijela 4."""
+        p = dict(self.trenutni) if self.trenutni else self.rucni()
+        p["rezanje"] = list(REZANJE)[max(0, self.rezanje.current())]
+        p["ladica"] = list(LADICA)[max(0, self.ladica.current())]
+        p["veliki"] = bool(self.veliki.get())
+        k = self.klijent.get().strip()
+        if k:
+            p["klijent"] = k
+        else:
+            p.pop("klijent", None)
+        return p
+
     def racun(self):
-        """Probni račun s velikim UKUPNO, za odabrani profil ili ručnu postavku."""
-        i = self.redak.current()
         try:
-            p = self.svi_profili()[i] if i >= 0 else self.rucni()
+            p = self.profil()
         except ValueError:
             return
-        self.ispis(listic_racun(p, int(p.get("sirina", self.int_sirina()))))
+        if self.ispis(listic_racun(p, int(p.get("sirina", self.int_sirina())))):
+            messagebox.showinfo(APP, "Ako je UKUPNO ispalo krivo (izlazi iz papira ili su čudni znakovi), "
+                                     "isključi \"Veliki ispis radi\" i ispiši ponovno.")
+
+    def test_ladice(self):
+        p = self.profil()
+        if p["ladica"] == "nema":
+            messagebox.showinfo(APP, "Odabrano je \"Nema ladice\".")
+            return
+        self.ispis(listic_ladica(p))
 
     def provjeri(self):
         try:
@@ -370,6 +434,20 @@ class Program:
             self.ispis(listic_jedan(p, int(p.get("sirina", self.int_sirina()))))
 
     def pokazi(self, p):
+        self.trenutni = {k: v for k, v in p.items() if k not in ("rezanje", "ladica", "veliki", "klijent")}
+        if p.get("rezanje") in REZANJE:
+            self.rezanje.current(list(REZANJE).index(p["rezanje"]))
+        if p.get("ladica") in LADICA:
+            self.ladica.current(list(LADICA).index(p["ladica"]))
+        if "veliki" in p:
+            self.veliki.set(bool(p["veliki"]))
+        if p.get("klijent"):
+            self.klijent.delete(0, "end")
+            self.klijent.insert(0, p["klijent"])
+        self.osvjezi_rezultat()
+
+    def osvjezi_rezultat(self):
+        p = self.profil()
         naziv_kod = {v: k for k, v in KODIRANJA.items()}.get(p["kodiranje"], p["kodiranje"])
         t = (f"Pisač u Windowsu: {self.pisac.get()}\n"
              f"Profil: {p['naziv']}\n"
@@ -377,17 +455,25 @@ class Program:
              + (f"Domaća slova (ESC R): {p['esc_r']}\n" if p.get("esc_r") is not None else "")
              + f"Kodiranje teksta: {naziv_kod}\n"
              f"Širina retka: {p.get('sirina', self.int_sirina())} znakova\n"
-             f"(POS pisač {VERZIJA})")
+             f"Rezanje: {REZANJE[p['rezanje']][0]}\n"
+             f"Ladica: {LADICA[p['ladica']][0]}\n"
+             f"Veliki ispis: {'radi' if p['veliki'] else 'NE radi'}\n"
+             + (f"Klijent: {p['klijent']}\n" if p.get("klijent") else "")
+             + f"(POS pisač {VERZIJA})\n\n"
+             f"Za profili.json:\n{json.dumps(p, ensure_ascii=False)}")
         self.rez.delete("1.0", "end")
         self.rez.insert("1.0", t)
 
     def spremi(self):
         try:
-            p = self.rucni()
+            p = self.profil()
         except ValueError:
             return
-        naziv = self.pisac.get() or "Pisač"
-        p["naziv"] = f"{naziv} ({p['naziv']})"
+        if not self.trenutni:
+            p["naziv"] = f"{self.pisac.get() or 'Pisač'} ({p['naziv']})"
+        if p.get("klijent") and p["klijent"] not in p["naziv"]:
+            p["naziv"] = f"{p['klijent']}: {p['naziv']}"
+        p["provjereno"] = True
         spremi_moj(p)
         self.napuni_profile()
         self.pokazi(p)
@@ -395,6 +481,10 @@ class Program:
                                  "Kopiraj rezultat i pošalji ga, da se doda u zajednički popis na GitHubu.")
 
     def kopiraj(self):
+        try:
+            self.osvjezi_rezultat()     # pokupi zadnje promjene iz dijela 4 (klijent, rezanje...)
+        except ValueError:
+            pass
         self.root.clipboard_clear()
         self.root.clipboard_append(self.rez.get("1.0", "end").strip())
 
@@ -409,7 +499,8 @@ class Program:
                 self.root.after(0, lambda: self.nova(info, rucno))
             except Exception as e:
                 if rucno:
-                    self.root.after(0, lambda: messagebox.showwarning(APP, f"Ne mogu provjeriti nadogradnje.\n\n{e}"))
+                    poruka = f"Ne mogu provjeriti nadogradnje.\n\n{e}"
+                    self.root.after(0, lambda: messagebox.showwarning(APP, poruka))
         threading.Thread(target=rad, daemon=True).start()
 
     def nova(self, info, rucno):
@@ -456,6 +547,8 @@ def samotest(izlaz):
         assert len(listic_profili(prof)) > 100
         assert len(listic_puni()) > 5000
         assert len(listic_jedan(prof[0], 42)) > 50
+        assert listic_ladica({"ladica": "pin5"}).endswith(b"\x1bp\x01\x19\xfa")
+        assert listic_rezanje({"rezanje": "potpuno"}).endswith(b"\x1dV\x41\x00")
         for x in prof:
             assert len(listic_racun(x, int(x.get("sirina", 42)))) > 200
         rez = "OK"

@@ -29,8 +29,9 @@ Datoteka scan.bin je sifrirana (AES-256-GCM, lozinka). Izvorne skripte su u priv
 Test slova (č ć š ž đ) i kodnih stranica za ESC/POS pisače računa. Jedna datoteka, bez instalacije.
 
 - Preuzimanje: https://raw.githubusercontent.com/giljevicivan-gif/preuzmi/main/pos-pisac/POSPisac.exe
-- **Novi pisač:** dodaj profil u `pos-pisac/profili.json` (naziv, `esc_t`, `kodiranje`, `sirina`, po potrebi `esc_r`,
-  `provjereno: true`) i pošalji na `main`. Programi ga povuku kod sljedećeg pokretanja, bez nove verzije.
+- **Novi pisač:** u programu klikni "Kopiraj rezultat"; zadnji redak je gotov profil. Dodaj ga u `pos-pisac/profili.json`
+  (polja: `naziv`, `esc_t`, `esc_r`, `kodiranje`, `sirina`, `rezanje` djelomicno/potpuno/nema, `ladica` pin2/pin5/nema,
+  `veliki`, `klijent`, `provjereno`) i pošalji na `main`. Programi ga povuku kod sljedećeg pokretanja, bez nove verzije.
 - **Nova verzija programa:** promijeni `pos-pisac/izvor/` i pošalji na `main`. GitHub Actions
   (`.github/workflows/pos-pisac.yml`) napravi `POSPisac.exe` i `verzija.json`; pokrenuti programi nude nadogradnju.
 
