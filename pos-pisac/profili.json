@@ -56,6 +56,22 @@
    "kodiranje": "iso8859_2",
    "sirina": 42,
    "provjereno": false
+  },
+  {
+   "naziv": "Epson ESC R 14 Hrvatska 7-bit (Ć na ])",
+   "esc_t": 0,
+   "esc_r": 14,
+   "kodiranje": "jus",
+   "sirina": 42,
+   "provjereno": false
+  },
+  {
+   "naziv": "Epson ESC R 14 Hrvatska 7-bit (Č na ])",
+   "esc_t": 0,
+   "esc_r": 14,
+   "kodiranje": "jus2",
+   "sirina": 42,
+   "provjereno": false
   }
  ]
 }

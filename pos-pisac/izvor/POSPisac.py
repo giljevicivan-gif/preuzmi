@@ -25,7 +25,27 @@ BAZA = "https://raw.githubusercontent.com/giljevicivan-gif/preuzmi/main/pos-pisa
 NADOGRADNJA_URL = BAZA + "verzija.json"
 PROFILI_URL = BAZA + "profili.json"
 SLOVA = "ČĆŠŽĐčćšžđ"
-KODIRANJA = {"CP852 (Latin 2)": "cp852", "Windows-1250": "cp1250", "ISO-8859-2": "iso8859_2"}
+KODIRANJA = {"CP852 (Latin 2)": "cp852", "Windows-1250": "cp1250", "ISO-8859-2": "iso8859_2",
+             "Domaća 7-bit (ESC R), Ć na ]": "jus", "Domaća 7-bit (ESC R), Č na ]": "jus2"}
+# 7-bitna hrvatska/slovenska slova (Epson ESC R 14): zauzimaju @ [ \ ] ^ ` { | } ~
+JUS = str.maketrans("ŽŠĐĆČžšđćč", "@[\\]^`{|}~")
+JUS2 = str.maketrans("ŽŠĐČĆžšđčć", "@[\\]^`{|}~")
+
+
+def kodiraj(tekst, p):
+    k = p["kodiranje"]
+    if k in ("jus", "jus2"):
+        tekst = tekst.replace("@", "(a)").replace("[", "(").replace("]", ")").replace("{", "(").replace("}", ")")
+        tekst = tekst.replace("\\", "/").replace("|", "/").replace("~", "-").replace("`", "'")
+        return tekst.translate(JUS if k == "jus" else JUS2).encode("ascii", "replace")
+    return tekst.encode(k, "replace")
+
+
+def pocetak(p):
+    b = b"\x1bt" + bytes([int(p["esc_t"])])
+    if p.get("esc_r") is not None:
+        b += b"\x1bR" + bytes([int(p["esc_r"])])
+    return b
 NO_WINDOW = 0x08000000
 MAPA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "POSPisac")
 
@@ -84,11 +104,7 @@ def spremi_moj(p):
 # ------------------------------------------------------------------ ESC/POS
 def redak_profila(p):
     """ESC t n (+ ESC R n) pa slova u kodiranju profila, na kraju vrati na 0."""
-    b = b"\x1bt" + bytes([int(p["esc_t"])])
-    if p.get("esc_r") is not None:
-        b += b"\x1bR" + bytes([int(p["esc_r"])])
-    b += SLOVA.encode(p["kodiranje"])
-    return b + b"\x1bt\x00\x1bR\x00"
+    return pocetak(p) + kodiraj(SLOVA, p) + b"\x1bt\x00\x1bR\x00"
 
 
 def kraj(b):
@@ -125,10 +141,30 @@ def listic_jedan(p, sirina):
     b += b"PROVJERA POSTAVKE\n" + p["naziv"].encode("ascii", "replace") + b"\n" + b"-" * sirina + b"\n"
     b += redak_profila(p) + b"\n"
     tekst = "Čevapčići 2x ... Šljivovica, Žličnjaci, Đuveč"
-    b += b"\x1bt" + bytes([int(p["esc_t"])]) + tekst.encode(p["kodiranje"], "replace") + b"\x1bt\x00\n"
+    b += pocetak(p) + kodiraj(tekst, p) + b"\x1bt\x00\x1bR\x00\n"
     b += b"-" * sirina + b"\n" + (b"1234567890" * 7)[:sirina] + b"\n"
     b += b"(gornji redak mora stati tocno u sirinu)\n"
     return kraj(b)
+
+
+def listic_racun(p, sirina):
+    """Probni račun: stavke normalno, UKUPNO dvostruke visine i širine (GS ! 0x11) i podebljano."""
+    def red(lijevo, desno, s=sirina):
+        return lijevo[: s - len(desno) - 1].ljust(s - len(desno)) + desno
+
+    b = bytearray(b"\x1b@" + pocetak(p))
+    b += b"\x1ba\x01\x1bE\x01" + kodiraj("PROBNI RAČUN", p) + b"\x1bE\x00\n"
+    b += kodiraj("(nije fiskalni račun)", p) + b"\n\x1ba\x00" + b"-" * sirina + b"\n"
+    for naziv, kol, cij in (("Matematička 1/2 Target", 2, 1.40), ("Bilježnica A4 kocke", 1, 2.10),
+                            ("Šiljilo s posudicom", 3, 0.90)):
+        b += kodiraj(naziv, p) + b"\n"
+        b += kodiraj(red(f"  {kol} x {cij:.2f}".replace(".", ","), f"{kol * cij:.2f}".replace(".", ",")), p) + b"\n"
+    b += b"-" * sirina + b"\n"
+    ukupno = f"{2 * 1.40 + 2.10 + 3 * 0.90:.2f}".replace(".", ",")
+    b += b"\x1bE\x01\x1d!\x11" + kodiraj(red("UKUPNO", ukupno + " EUR", sirina // 2), p) + b"\x1d!\x00\x1bE\x00\n"
+    b += b"-" * sirina + b"\n" + kodiraj("Način plaćanja: Kartice", p) + b"\n"
+    b += b"\x1ba\x01" + kodiraj("HVALA NA POVJERENJU", p) + b"\x1ba\x00\n"
+    return kraj(b + b"\x1bt\x00\x1bR\x00")
 
 
 def slika():
@@ -233,9 +269,11 @@ class Program:
         self.broj.pack(side="left")
         ttk.Label(r, text=" Stupac:").pack(side="left")
         self.stupac = ttk.Combobox(r, width=17, state="readonly",
-                                   values=[f"{s}: {k}" for s, k in zip("ABC", KODIRANJA)])
+                                   values=[f"{s}: {k}" for s, k in zip("ABCDE", KODIRANJA)])
         self.stupac.current(0)
         self.stupac.pack(side="left")
+        ttk.Label(f, text="Za domaća slova (2. dio listića, R broj) odaberi stupac D ili E i upiši R broj.",
+                  foreground="#555").pack(anchor="w")
         r = ttk.Frame(f)
         r.pack(fill="x", pady=(0, 10))
         ttk.Label(r, text="Širina:").pack(side="left")
@@ -243,7 +281,8 @@ class Program:
         self.sirina.set(42)
         self.sirina.pack(side="left")
         ttk.Button(r, text="Provjeri ovu postavku", command=self.provjeri).pack(side="left", padx=6)
-        ttk.Button(r, text="Spremi kao profil", command=self.spremi).pack(side="left")
+        ttk.Button(r, text="Spremi kao profil", command=self.spremi).pack(side="left", padx=(0, 6))
+        ttk.Button(r, text="Probni račun", command=self.racun).pack(side="left")
 
         ttk.Label(f, text="Rezultat za Kasu", font=("Segoe UI", 11, "bold")).pack(anchor="w")
         self.rez = tk.Text(f, height=8, wrap="word", font=("Consolas", 10))
@@ -301,7 +340,19 @@ class Program:
     def rucni(self):
         kod = list(KODIRANJA.values())[self.stupac.current()]
         n = int(self.broj.get())
+        if kod in ("jus", "jus2"):
+            return {"naziv": f"ESC R {n} + {kod}", "esc_t": 0, "esc_r": n, "kodiranje": kod,
+                    "sirina": self.int_sirina()}
         return {"naziv": f"ESC t {n} + {kod}", "esc_t": n, "kodiranje": kod, "sirina": self.int_sirina()}
+
+    def racun(self):
+        """Probni račun s velikim UKUPNO, za odabrani profil ili ručnu postavku."""
+        i = self.redak.current()
+        try:
+            p = self.svi_profili()[i] if i >= 0 else self.rucni()
+        except ValueError:
+            return
+        self.ispis(listic_racun(p, int(p.get("sirina", self.int_sirina()))))
 
     def provjeri(self):
         try:
@@ -336,7 +387,7 @@ class Program:
         except ValueError:
             return
         naziv = self.pisac.get() or "Pisač"
-        p["naziv"] = f"{naziv} (ESC t {p['esc_t']}, {p['kodiranje']})"
+        p["naziv"] = f"{naziv} ({p['naziv']})"
         spremi_moj(p)
         self.napuni_profile()
         self.pokazi(p)
@@ -405,6 +456,8 @@ def samotest(izlaz):
         assert len(listic_profili(prof)) > 100
         assert len(listic_puni()) > 5000
         assert len(listic_jedan(prof[0], 42)) > 50
+        for x in prof:
+            assert len(listic_racun(x, int(x.get("sirina", 42)))) > 200
         rez = "OK"
     except Exception as e:
         rez = f"GRESKA {e!r}"
