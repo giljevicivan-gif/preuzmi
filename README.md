@@ -24,6 +24,16 @@ Datoteka scan.bin je sifrirana (AES-256-GCM, lozinka). Izvorne skripte su u priv
   (`.github/workflows/ladja-pdf.yml`) sam napravi `LadjaPDF_Setup.exe`, `LadjaPDF.zip` i `verzija.json`
   (verzija = datum + broj izgradnje). Instalirani programi to vide kod pokretanja i nude nadogradnju.
 
+## POS pisač
+
+Test slova (č ć š ž đ) i kodnih stranica za ESC/POS pisače računa. Jedna datoteka, bez instalacije.
+
+- Preuzimanje: https://raw.githubusercontent.com/giljevicivan-gif/preuzmi/main/pos-pisac/POSPisac.exe
+- **Novi pisač:** dodaj profil u `pos-pisac/profili.json` (naziv, `esc_t`, `kodiranje`, `sirina`, po potrebi `esc_r`,
+  `provjereno: true`) i pošalji na `main`. Programi ga povuku kod sljedećeg pokretanja, bez nove verzije.
+- **Nova verzija programa:** promijeni `pos-pisac/izvor/` i pošalji na `main`. GitHub Actions
+  (`.github/workflows/pos-pisac.yml`) napravi `POSPisac.exe` i `verzija.json`; pokrenuti programi nude nadogradnju.
+
 ## Relej (Daljinski pristup)
 
 Na Linux serveru (Ubuntu/Debian), jedna naredba (ista naredba i za nadogradnju):

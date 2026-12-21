@@ -1,0 +1,88 @@
+name: POS pisac - izgradi i objavi
+
+# Kad se promijeni pos-pisac/izvor/, napravi POSPisac.exe (jedna datoteka, bez instalacije)
+# i verzija.json u pos-pisac/. Pokrenuti programi citaju verzija.json i nude nadogradnju.
+# Za novi pisac dovoljno je promijeniti pos-pisac/profili.json (bez izgradnje).
+on:
+  push:
+    branches: [main]
+    paths: ['pos-pisac/izvor/**', '.github/workflows/pos-pisac.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pos-pisac
+  cancel-in-progress: false
+
+jobs:
+  izgradi:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Broj verzije
+        run: |
+          $v = "{0}.{1}" -f (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd'), $env:GITHUB_RUN_NUMBER
+          "VERZIJA=$v" >> $env:GITHUB_ENV
+          $f = 'pos-pisac/izvor/POSPisac.py'
+          $t = (Get-Content $f -Raw -Encoding utf8).Replace('VERZIJA = "dev"', "VERZIJA = `"$v`"")
+          [IO.File]::WriteAllText((Resolve-Path $f), $t, (New-Object Text.UTF8Encoding $false))
+          if (-not (Select-String -Path $f -SimpleMatch "VERZIJA = `"$v`"" -Quiet)) { throw "Verzija nije upisana" }
+          Write-Host "Verzija $v"
+
+      - name: Instaliraj alate
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pillow pyinstaller
+
+      - name: Izgradi POSPisac.exe
+        working-directory: pos-pisac/izvor
+        run: |
+          python -m py_compile POSPisac.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name POSPisac --icon pisac.ico --add-data "pisac.ico;." --add-data "profili.json;." POSPisac.py
+          if (-not (Test-Path dist/POSPisac.exe)) { throw "Nema exe" }
+
+      - name: Samotest izgradenog programa
+        working-directory: pos-pisac/izvor
+        run: |
+          $out = Join-Path $PWD 'samotest.txt'
+          Start-Process -FilePath dist/POSPisac.exe -ArgumentList '--samotest', "`"$out`"" -Wait
+          $r = Get-Content $out -Raw
+          Write-Host "Rezultat: $r"
+          if ($r.Trim() -ne 'OK') { throw "Samotest nije prosao: $r" }
+
+      - name: Pripremi datoteke za objavu
+        run: |
+          Copy-Item pos-pisac/izvor/dist/POSPisac.exe pos-pisac/POSPisac.exe -Force
+          $h = (Get-FileHash pos-pisac/POSPisac.exe -Algorithm SHA256).Hash.ToLower()
+          $j = [ordered]@{
+            verzija    = $env:VERZIJA
+            exe        = 'https://raw.githubusercontent.com/giljevicivan-gif/preuzmi/main/pos-pisac/POSPisac.exe'
+            exe_sha256 = $h
+          } | ConvertTo-Json -Compress
+          [IO.File]::WriteAllText((Join-Path $PWD 'pos-pisac/verzija.json'), $j, (New-Object Text.UTF8Encoding $false))
+          Get-Content pos-pisac/verzija.json
+
+      - name: Objavi
+        run: |
+          git checkout -- pos-pisac/izvor/POSPisac.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pos-pisac/POSPisac.exe pos-pisac/verzija.json
+          git commit -m "POS pisac: verzija $env:VERZIJA (${env:GITHUB_SHA})"
+          for ($i = 0; $i -lt 5; $i++) {
+            git pull --rebase origin main
+            git push origin HEAD:main
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds 5
+          }
+          throw "Push nije uspio"

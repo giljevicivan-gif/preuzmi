@@ -1,0 +1,61 @@
+{
+ "napomena": "Provjereni pisaci imaju 'provjereno': true. Novi profil dodaj ovdje i posalji na main - programi ga vide bez nove verzije.",
+ "profili": [
+  {
+   "naziv": "Epson standard: PC852 (Latin 2)",
+   "esc_t": 18,
+   "kodiranje": "cp852",
+   "sirina": 42,
+   "provjereno": false
+  },
+  {
+   "naziv": "Epson standard: WPC1250",
+   "esc_t": 45,
+   "kodiranje": "cp1250",
+   "sirina": 42,
+   "provjereno": false
+  },
+  {
+   "naziv": "Kandidat: PC852 na 46",
+   "esc_t": 46,
+   "kodiranje": "cp852",
+   "sirina": 42,
+   "provjereno": false
+  },
+  {
+   "naziv": "Kandidat: WPC1250 na 30",
+   "esc_t": 30,
+   "kodiranje": "cp1250",
+   "sirina": 42,
+   "provjereno": false
+  },
+  {
+   "naziv": "Kandidat: WPC1250 na 71",
+   "esc_t": 71,
+   "kodiranje": "cp1250",
+   "sirina": 42,
+   "provjereno": false
+  },
+  {
+   "naziv": "Kandidat: WPC1250 na 72",
+   "esc_t": 72,
+   "kodiranje": "cp1250",
+   "sirina": 42,
+   "provjereno": false
+  },
+  {
+   "naziv": "Kandidat: WPC1250 na 73",
+   "esc_t": 73,
+   "kodiranje": "cp1250",
+   "sirina": 42,
+   "provjereno": false
+  },
+  {
+   "naziv": "Kandidat: ISO-8859-2 na 39",
+   "esc_t": 39,
+   "kodiranje": "iso8859_2",
+   "sirina": 42,
+   "provjereno": false
+  }
+ ]
+}
